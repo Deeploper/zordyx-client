@@ -93,24 +93,34 @@ object ConfigStore {
 data class Session(
     val username: String,
     val uid: String,
+    val minecraftVersion: String,
+    val loader: String,
     val skinPath: Path?,
     val configPath: Path,
-    val logPath: Path?
+    val logPath: Path?,
+    val attachMarkerPath: Path?,
+    val detachRequestPath: Path?
 )
 
 object SessionStore {
     fun load(path: Path): Session {
         val root = JsonParser.parseString(Files.readString(path)).asJsonObject
         fun str(name: String): String = root.get(name)?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+        fun optionalPath(name: String): Path? {
+            val raw = str(name)
+            return if (raw.isBlank()) null else Paths.get(raw)
+        }
         val username = str("username").ifBlank { "Player" }
-        val skinRaw = str("skinPath")
-        val logRaw = str("logPath")
         return Session(
             username = username,
             uid = str("uid").ifBlank { username },
-            skinPath = if (skinRaw.isBlank()) null else Paths.get(skinRaw),
+            minecraftVersion = str("minecraftVersion").ifBlank { "1.21.11" },
+            loader = str("loader").ifBlank { "Fabric" },
+            skinPath = optionalPath("skinPath"),
             configPath = Paths.get(str("configPath")),
-            logPath = if (logRaw.isBlank()) null else Paths.get(logRaw)
+            logPath = optionalPath("logPath"),
+            attachMarkerPath = optionalPath("attachMarkerPath"),
+            detachRequestPath = optionalPath("detachRequestPath")
         )
     }
 }

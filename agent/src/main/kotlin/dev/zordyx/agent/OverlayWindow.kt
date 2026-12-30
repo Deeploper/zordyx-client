@@ -15,6 +15,7 @@ import java.awt.Shape
 import java.awt.event.MouseEvent
 import java.awt.event.MouseListener
 import java.awt.event.MouseMotionListener
+import java.awt.geom.Arc2D
 import java.awt.geom.Ellipse2D
 import java.awt.geom.Path2D
 import java.awt.geom.Point2D
@@ -43,7 +44,8 @@ import kotlin.math.roundToInt
  */
 class OverlayWindow(
     private val session: Session,
-    private val config: Config
+    private val config: Config,
+    private val onDetach: () -> Unit
 ) : JWindow() {
     @Volatile
     var isOpen: Boolean = false
@@ -123,6 +125,7 @@ class OverlayWindow(
 
         private var draggingWindow = false
         private var draggingSlider = false
+        private var detachHovered = false
         private var grabDx = 0
         private var grabDy = 0
 
@@ -209,14 +212,23 @@ class OverlayWindow(
             g.color = Color(255, 255, 255, 50)
             g.fill(Ellipse2D.Double(188.0, 168.0, 4.0, 4.0))
 
-            // Bottom placeholder chip.
+            // Bottom action: detach the overlay without closing Minecraft.
             roundRect(
                 g, 40.0, 518.0, 168.0, 42.0, 12.0,
-                Color(32, 32, 39, 235), Color(255, 255, 255, 12), 1f
+                if (detachHovered) Color(74, 32, 40, 246) else Color(32, 32, 39, 235),
+                if (detachHovered) Color(248, 113, 113, 165) else Color(255, 255, 255, 14),
+                1f
             )
-            g.color = ACCENT
-            g.fill(Ellipse2D.Double(54.0, 534.0, 9.0, 9.0))
-            drawText(g, "Placeholder", 72.0, 544.0, 11.5f, MUTED, bold = true)
+            val iconColor = if (detachHovered) Color(254, 202, 202) else Color(226, 132, 132)
+            g.color = iconColor
+            g.stroke = BasicStroke(1.6f)
+            g.draw(Arc2D.Double(53.0, 532.0, 14.0, 14.0, 55.0, 250.0, Arc2D.OPEN))
+            g.drawLine(60, 530, 60, 538)
+            drawText(
+                g, "Detach", 76.0, 537.0, 11.5f,
+                if (detachHovered) Color(254, 226, 226) else TEXT, bold = true
+            )
+            drawText(g, "Keeps Minecraft running", 76.0, 550.0, 8.5f, MUTED)
 
             drawText(g, config.moduleName, 44.0, 506.0, 10f, Color(255, 255, 255, 48))
         }
@@ -557,6 +569,15 @@ class OverlayWindow(
         private fun isSliderHit(p: Point2D) = inRect(p, 558.0, 182.0, 376.0, 46.0)
         private fun isKeybindHit(p: Point2D) = inRect(p, 798.0, 302.0, 130.0, 44.0)
         private fun isModuleHit(p: Point2D) = inRect(p, 244.0, 128.0, 288.0, 54.0)
+        private fun isDetachHit(p: Point2D) = inRect(p, 40.0, 518.0, 168.0, 42.0)
+
+        private fun updateDetachHover(p: Point2D?, active: Boolean = true) {
+            val hovered = active && p != null && isDetachHit(p) && !capturing.get()
+            if (hovered != detachHovered) {
+                detachHovered = hovered
+                repaint()
+            }
+        }
 
         private fun updateSlider(p: Point2D) {
             val value = (((p.x - 572.0) / 350.0) * 100.0).roundToInt().coerceIn(0, 100)
@@ -569,7 +590,7 @@ class OverlayWindow(
         private fun updateCursor(p: Point2D) {
             val type = when {
                 capturing.get() -> Cursor.DEFAULT_CURSOR
-                isToggleHit(p) || isKeybindHit(p) -> Cursor.HAND_CURSOR
+                isDetachHit(p) || isToggleHit(p) || isKeybindHit(p) -> Cursor.HAND_CURSOR
                 isSliderHit(p) -> Cursor.E_RESIZE_CURSOR
                 else -> Cursor.MOVE_CURSOR
             }
@@ -582,6 +603,10 @@ class OverlayWindow(
 
             val p = logicalPoint(e)
             when {
+                isDetachHit(p) -> {
+                    detachHovered = false
+                    onDetach()
+                }
                 isToggleHit(p) -> {
                     config.placeholderToggle = !config.placeholderToggle
                     ConfigStore.save(session.configPath, config)
@@ -644,14 +669,19 @@ class OverlayWindow(
         }
 
         override fun mouseMoved(e: MouseEvent) {
-            updateCursor(logicalPoint(e))
+            val p = logicalPoint(e)
+            updateCursor(p)
+            updateDetachHover(p)
         }
 
         override fun mouseEntered(e: MouseEvent) {
-            updateCursor(logicalPoint(e))
+            val p = logicalPoint(e)
+            updateCursor(p)
+            updateDetachHover(p)
         }
 
         override fun mouseExited(e: MouseEvent) {
+            updateDetachHover(null, active = false)
         }
     }
 
