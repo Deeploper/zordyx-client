@@ -117,8 +117,10 @@ fn inspect_window(hwnd: HWND) -> Option<MinecraftWindow> {
         let title = String::from_utf16_lossy(&buffer);
 
         // Cheap title pre-filter so we do not open a process for every window.
+        // Some clients (such as OneClient) replace the Minecraft title with
+        // their own name, so accept those prefixes too.
         let title_lower = title.trim().to_ascii_lowercase();
-        if !title_lower.starts_with("minecraft") {
+        if !title_lower.starts_with("minecraft") && !title_lower.starts_with("oneclient") {
             return None;
         }
 
@@ -161,7 +163,7 @@ struct Classification {
 /// strict enough to reject browsers, launchers and other applications.
 fn classify_window(title: &str, process: Option<&str>) -> Option<Classification> {
     let lower = title.trim().to_ascii_lowercase();
-    if !lower.starts_with("minecraft") {
+    if !lower.starts_with("minecraft") && !lower.starts_with("oneclient") {
         return None;
     }
     if lower.contains("launcher") || lower.contains("dungeons") || lower.contains("legends") {
@@ -207,7 +209,10 @@ fn classify_window(title: &str, process: Option<&str>) -> Option<Classification>
 /// session description.
 fn is_strict_game_title(title: &str) -> bool {
     let lower = title.trim().to_ascii_lowercase();
-    let Some(rest) = lower.strip_prefix("minecraft") else {
+    let Some(rest) = lower
+        .strip_prefix("minecraft")
+        .or_else(|| lower.strip_prefix("oneclient"))
+    else {
         return false;
     };
     if rest.is_empty() {
@@ -249,13 +254,20 @@ fn extract_version(title: &str) -> Option<String> {
     let trimmed = title.trim();
     // Compare bytes so a title starting with a multi-byte character can never
     // panic on a non-char-boundary slice.
-    if trimmed.len() < "minecraft".len()
-        || !trimmed.as_bytes()[.."minecraft".len()].eq_ignore_ascii_case(b"minecraft")
-    {
+    let is_minecraft = trimmed.len() >= "minecraft".len()
+        && trimmed.as_bytes()[.."minecraft".len()].eq_ignore_ascii_case(b"minecraft");
+    let is_oneclient = trimmed.len() >= "oneclient".len()
+        && trimmed.as_bytes()[.."oneclient".len()].eq_ignore_ascii_case(b"oneclient");
+    if !is_minecraft && !is_oneclient {
         return None;
     }
 
-    let mut rest = trimmed["minecraft".len()..].trim_start();
+    let prefix_len = if is_minecraft {
+        "minecraft".len()
+    } else {
+        "oneclient".len()
+    };
+    let mut rest = trimmed[prefix_len..].trim_start();
     // Modded / in-game titles are often `Minecraft* 1.21.11`.
     if let Some(after_star) = rest.strip_prefix('*') {
         rest = after_star.trim_start();
@@ -267,10 +279,45 @@ fn extract_version(title: &str) -> Option<String> {
         .collect();
 
     if is_version_token(&version) {
-        Some(version)
-    } else {
-        None
+        return Some(version);
     }
+
+    // OneClient can put its own name and version before the game version, for
+    // example `OneClient v2.0 | Minecraft 1.21.11`. Prefer the version that
+    // follows "Minecraft", then fall back to any x.y.z token in the title.
+    if is_oneclient {
+        return scan_version(trimmed);
+    }
+
+    None
+}
+
+fn scan_version(title: &str) -> Option<String> {
+    let lower = title.to_ascii_lowercase();
+    if let Some(index) = lower.find("minecraft") {
+        let after = title[index + "minecraft".len()..].trim_start();
+        let after = after.strip_prefix('*').unwrap_or(after).trim_start();
+        let token: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        if is_version_token(&token) {
+            return Some(token);
+        }
+    }
+
+    let mut fallback: Option<String> = None;
+    for token in title.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
+        if is_version_token(token) {
+            if token.matches('.').count() >= 2 {
+                return Some(token.to_owned());
+            }
+            if fallback.is_none() {
+                fallback = Some(token.to_owned());
+            }
+        }
+    }
+    fallback
 }
 
 fn is_version_token(value: &str) -> bool {
@@ -342,6 +389,18 @@ mod tests {
             extract_version("Minecraft 1.21.11-pre1 - Singleplayer").as_deref(),
             Some("1.21.11")
         );
+        assert_eq!(
+            extract_version("OneClient 1.21.11 - Singleplayer").as_deref(),
+            Some("1.21.11")
+        );
+        assert_eq!(
+            extract_version("OneClient v2.0 | Minecraft 1.21.11").as_deref(),
+            Some("1.21.11")
+        );
+        assert_eq!(
+            extract_version("OneClient - Singleplayer (1.21.11)").as_deref(),
+            Some("1.21.11")
+        );
         assert_eq!(extract_version("Minecraft").as_deref(), None);
         assert_eq!(extract_version("Minecraft Launcher 3.20.10"), None);
         // Must not panic when a non-ASCII title is shorter than or straddles the prefix.
@@ -362,6 +421,10 @@ mod tests {
         let bedrock = classify_window("Minecraft", Some("Minecraft.Windows.exe")).unwrap();
         assert_eq!(bedrock.version, None);
         assert_eq!(bedrock.edition, Edition::Bedrock);
+
+        let oneclient = classify_window("OneClient 1.21.11 - Singleplayer", Some("javaw.exe")).unwrap();
+        assert_eq!(oneclient.version.as_deref(), Some("1.21.11"));
+        assert_eq!(oneclient.edition, Edition::Java);
     }
 
     #[test]
