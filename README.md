@@ -1,58 +1,129 @@
 # Zordyx Client
 
-A Rust/egui Windows desktop app for picking an open Minecraft window. The Inject button is deliberately a placeholder — **this build does not inject anything into any process**.
+A Rust Windows launcher plus a Kotlin/Java placeholder overlay for **Minecraft 1.21.11 running Fabric Loader**. The overlay is a draggable, anti-aliased ClickGUI-style window with one section and one module — both named **Placeholder**. It contains no real modules, cheats, mixins, or gameplay changes.
 
 ## Download
 
-Grab the latest Windows executable from the GitHub Releases page:
+Grab the latest Windows executable from GitHub Releases:
 
 - https://github.com/Deeploper/zordyx-client/releases/latest
 
-The release asset is `Zordyx-Client.exe`, built automatically by GitHub Actions on a Windows runner.
+The release asset is `Zordyx-Client.exe`, built automatically by GitHub Actions on a Windows runner. The Kotlin/Java agent jar and a tiny Java attach runtime are embedded inside the exe, so the release is a single file.
 
-## What it does
+## Usage
 
-- Dark, custom-decorated window with its own working **minimize** and **close (X)** buttons in the title bar.
-- Live Minecraft window detection every second, plus a manual **Refresh** button.
-- Lists every visible Minecraft game window, including its detected version (for example `Minecraft 1.21.11` or `Minecraft 1.26.2`), full window title, process name, and PID.
-- Click a window card to select it; the selected window is highlighted with a check mark.
-- The **Inject** button enables once a window is selected. Clicking it only shows a notice that injection is not wired up yet — no process is opened, written to, or modified.
-- Closed games disappear from the list automatically on the next scan.
+1. Launch **Minecraft 1.21.11 with Fabric** and join a world.
+2. Run `Zordyx-Client.exe` on 64-bit Windows 10/11.
+3. Select the `Minecraft 1.21.11 ...` window in the list (bedrock or other versions are rejected).
+4. Click **Inject**.
+5. Press **Right Alt** while Minecraft is focused to open the overlay.
+6. Drag any empty area of the overlay to move it. Click the **Keybind** button in the right panel and press a new key to rebind it (`Escape` cancels).
+7. Click the toggle or drag the slider to see placeholder config values update.
 
-## How Minecraft windows are detected
+The overlay hides automatically when Minecraft is not the foreground process and returns when you focus the game again.
 
-Detection is real, using `EnumWindows` and `QueryFullProcessImageNameW` from Win32 (`src/minecraft.rs`):
+## What the overlay shows
 
-1. Enumerate visible top-level windows with a title.
-2. Keep titles that start with `Minecraft` (including the `Minecraft*` in-game variant) and ignore `Launcher`, `Dungeons`, and `Legends`.
-3. Query the owning process. It must be `javaw.exe` / `java.exe` (Java Edition) or `Minecraft.Windows.exe` (Bedrock Edition). If the process cannot be queried (for example, the game is elevated), the app falls back to a strict title match.
-4. Parse the version from the title: `Minecraft 1.21.11`, `Minecraft* 1.26.2`, `Minecraft 1.21.11 - Singleplayer`, etc.
-5. Sort highest version first and update the list on every scan.
+- Left sidebar: the active account's Minecraft skin head (downloaded from Mojang), the player's username, and `UID <username>`.
+- One section named **Placeholder** (configurable in `config.json`).
+- One module named **Placeholder** (configurable in `config.json`).
+- Right panel: placeholder toggle, placeholder slider, placeholder mode box, **Keybind** button, and decorative placeholder rows.
+- Everything else is labelled Placeholder; there are no real features behind any control.
 
-This rejects browser tabs, Discord, the Minecraft Launcher, and other windows that merely mention "Minecraft".
+Rendering is done in Kotlin with Java2D vector drawing, anti-aliasing, fractional metrics and bicubic filtering, scaled by the Windows display scale factor so text and shapes stay crisp on HiDPI screens. The window itself is per-pixel transparent with rounded corners and a soft shadow.
+
+## Config
+
+`config.json` is created on first inject at:
+
+```
+%APPDATA%\ZordyxClient\config.json
+```
+
+Default contents:
+
+```json
+{
+  "keybind": "Right Alt",
+  "sectionName": "Placeholder",
+  "moduleName": "Placeholder",
+  "placeholderToggle": true,
+  "placeholderSlider": 50,
+  "placeholderMode": "Placeholder",
+  "overlayX": null,
+  "overlayY": null
+}
+```
+
+The overlay writes back keybind changes, toggle/slider changes and the dragged window position. Runtime files (embedded agent, attach runtime, downloaded skin, `agent.log`) live in `%LOCALAPPDATA%\ZordyxClient\`.
+
+## How injection works
+
+1. **Rust launcher (`src/injector.rs`)**
+   - Detects visible Minecraft windows with Win32 `EnumWindows` + `QueryFullProcessImageNameW` (`src/minecraft.rs`).
+   - Accepts only a `javaw.exe` / `java.exe` window whose title version is exactly `1.21.11`.
+   - Reads the active account from `%APPDATA%\.minecraft\launcher_accounts.json` (`src/profile.rs`), resolves the skin through Mojang's session server and downloads it with `curl.exe`.
+   - Writes `config.json` defaults, unpacks the embedded agent jar and embedded `jlink` attach runtime to `%LOCALAPPDATA%\ZordyxClient\`, then runs a small Java `AttachHelper` with the embedded Java 21 runtime.
+2. **Java/Attach helper (`agent/src/main/java/.../AttachHelper.java`, `Agent.java`)**
+   - Uses the JVM Attach API (`jdk.attach`) to call `loadAgent` on the selected Minecraft PID.
+   - `Agent` checks via `Instrumentation` that Fabric Loader classes are loaded in the target JVM before starting the UI.
+3. **Kotlin overlay (`agent/src/main/kotlin/...`)**
+   - `PlaceholderAgent.kt` sets up the Swing overlay and a daemon key-poll thread using JNA (`GetAsyncKeyState`, `GetForegroundWindow`).
+   - `Config.kt` load/saves config; `KeyPoll.kt` defines supported keys; `OverlayWindow.kt` draws and handles the GUI.
+   - `fabric.mod.json` declares the target dependency (`minecraft` `1.21.11`) in case the jar is inspected by Fabric tooling; the jar is loaded dynamically as a Java agent rather than at game startup.
+
+No actual Minecraft classes, mixins, packets, or gameplay logic are touched.
 
 ## Build and release
 
-The app is built and published by GitHub Actions using `.github/workflows/release.yml` on `windows-latest` with the stable MSVC Rust toolchain.
+GitHub Actions workflow: `.github/workflows/release.yml`.
 
-- Automatic: push a tag such as `v0.1.0`.
-- Manual: open **Actions → Build and Release Windows EXE → Run workflow** and enter a version tag.
-- The workflow runs `cargo test --locked`, builds `target/x86_64-pc-windows-msvc/release/zordyx-client.exe`, renames it to `Zordyx-Client.exe`, and attaches it to a GitHub Release.
+- Automatic: push a tag such as `v0.2.0`.
+- Manual: **Actions → Build and Release Windows EXE → Run workflow**, enter a version tag.
 
-To build locally with a normal Rust MSVC installation:
+Pipeline steps:
+
+1. Install Temurin JDK 21 and Gradle 8.10.2.
+2. `gradle --no-daemon clean jar` in `agent/` builds the fat agent jar (Kotlin stdlib + Gson + JNA, `Agent-Class` manifest).
+3. `jlink` creates a minimal Java runtime with `java.base,jdk.attach`; both jar and runtime zip are placed in `embedded/` before Cargo compiles so `include_bytes!` can embed them.
+4. `cargo test --locked` and `cargo build --release --locked` build the Rust launcher on `x86_64-pc-windows-msvc`.
+5. The exe is staged as `Zordyx-Client.exe` and published to GitHub Releases.
+
+To build locally with JDK 21, Gradle, and a normal Rust MSVC toolchain:
 
 ```powershell
+cd agent
+gradle --no-daemon clean jar
+cd ..
+New-Item -ItemType Directory -Force embedded | Out-Null
+Copy-Item agent\build\libs\zordyx-agent.jar embedded\zordyx-agent.jar
+# create embedded\attach-runtime.zip using jlink as in the workflow
 cargo test --locked
 cargo build --release --locked
 ```
 
+## Updating to a newer Minecraft version
+
+This release intentionally targets **Minecraft 1.21.11 + Fabric** only. When moving to a newer version (for example `1.22` or another `1.21.x`), update these places and push a new tag:
+
+1. `src/injector.rs` — `TARGET_MINECRAFT_VERSION` and `TARGET_LOADER` constants.
+2. `agent/src/main/resources/fabric.mod.json` — `depends.minecraft` and any `fabricloader` minimum.
+3. `src/main.rs` — visible wording that mentions `Minecraft 1.21.11 Fabric` (title bar, target hint).
+4. `.github/workflows/release.yml` — release notes/target wording and default version input (optional).
+5. `README.md` — this document.
+6. If Fabric changes package names or the JVM attach API changes, adjust `Agent.java`'s `fabricDetected` prefixes and `agent/build.gradle.kts`'s Java/Kotlin toolchain.
+
+The overlay code itself (`OverlayWindow.kt`) does not depend on Minecraft internals, so it normally needs no changes for a new game version.
+
 ## Project layout
 
-- `src/main.rs` — egui/eframe app: custom title bar, window list, target panel, placeholder Inject flow.
-- `src/minecraft.rs` — Win32 window/process enumeration, title/version parsing, and unit tests.
-- `Cargo.toml` / `Cargo.lock` — dependencies (`eframe`, `windows-sys`).
+- `src/main.rs` — Rust egui launcher UI: custom title bar, window list, target panel, Inject button.
+- `src/minecraft.rs` — Win32 window/process detection, version parsing, tests.
+- `src/profile.rs` — launcher account JSON reader, Mojang skin resolver, tiny JSON/base64 helpers.
+- `src/injector.rs` — version gate, config defaults, embedded asset extraction, attach invocation.
+- `agent/` — Gradle Kotlin/Java project for the placeholder overlay agent.
 - `.github/workflows/release.yml` — Windows build, test, and GitHub Release pipeline.
 
 ## Scope note
 
-There is no DLL, shellcode, handle-opening, memory-writing, or other injection logic in this repository. The Inject button exists as UI only and currently reports that the feature is not wired up.
+There is no DLL shellcode, memory writing, packet manipulation, combat logic, or other game modification in this repository. The injected agent only opens a transparent placeholder window and reads/writes its own config file.
