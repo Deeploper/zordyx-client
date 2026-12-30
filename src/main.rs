@@ -1,12 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Zordyx Client — a Rust desktop shell for selecting an open Minecraft window.
+//! Zordyx Client — a Rust desktop shell for selecting an open Minecraft window
+//! and injecting the placeholder overlay agent into Minecraft: Java Edition.
 //!
-//! The Inject button is intentionally a placeholder in this build: it only
-//! shows a status message and never touches, opens, or writes to another
-//! process.
+//! The injected overlay only draws a draggable placeholder GUI; it adds no
+//! mods, cheats, or gameplay changes.
 
+mod injector;
 mod minecraft;
+mod profile;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -93,7 +95,7 @@ fn main() -> eframe::Result {
 struct ZordyxApp {
     windows: Vec<MinecraftWindow>,
     selected_hwnd: Option<isize>,
-    /// Message shown after pressing Inject. No injection ever happens.
+    /// Message shown after pressing Inject.
     inject_notice: Option<String>,
     last_scan: Instant,
 }
@@ -239,7 +241,7 @@ impl ZordyxApp {
                 .color(colors::TEXT_DIM),
         );
         left.label(
-            RichText::new("Minecraft window injector")
+            RichText::new("Minecraft 1.21.11 Fabric injector")
                 .font(FontId::proportional(12.0))
                 .color(colors::TEXT_DIM),
         );
@@ -300,9 +302,9 @@ impl ZordyxApp {
 
         child.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(
-                RichText::new("Injection disabled in this build")
+                RichText::new("Placeholder overlay ready")
                     .font(font_semibold(11.5))
-                    .color(colors::AMBER),
+                    .color(colors::GREEN),
             );
         });
     }
@@ -569,10 +571,10 @@ impl ZordyxApp {
             panel.add_space(14.0);
 
             if inject_button(&mut panel, true, "") {
-                // Deliberately no-op: this build contains no injection code.
-                self.inject_notice = Some(
-                    "Injection isn't wired up yet. Nothing was injected into the game.".to_owned(),
-                );
+                self.inject_notice = Some(match injector::inject_placeholder(&window) {
+                    Ok(message) => message,
+                    Err(error) => format!("Injection failed: {error}"),
+                });
             }
             panel.add_space(10.0);
 
@@ -581,7 +583,7 @@ impl ZordyxApp {
             } else {
                 panel.label(
                     RichText::new(
-                        "The Inject button is a placeholder for now \u{2014} nothing is sent to the game.",
+                        "Inject loads the Placeholder overlay into Minecraft 1.21.11 running Fabric. Press Right Alt in-game to open it.",
                     )
                     .font(FontId::proportional(12.0))
                     .color(colors::TEXT_DIM),
@@ -1131,8 +1133,7 @@ fn target_placeholder(ui: &mut Ui) {
     );
 }
 
-/// Returns true only when enabled and clicked. In this build the caller reacts
-/// by showing a placeholder notice; nothing is injected.
+/// Returns true only when enabled and clicked.
 fn inject_button(ui: &mut Ui, enabled: bool, disabled_hint: &str) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 50.0), Sense::click());
@@ -1267,7 +1268,7 @@ fn how_it_works(ui: &mut Ui) {
     let steps = [
         ("1", "Launch Minecraft"),
         ("2", "Select its window on the left"),
-        ("3", "Click Inject"),
+        ("3", "Press Right Alt in-game"),
     ];
 
     for (number, text) in steps {
