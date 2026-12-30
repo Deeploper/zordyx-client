@@ -52,7 +52,6 @@ cargo build --release --locked
 - `src/minecraft.rs` — Win32 window/process enumeration, title/version parsing, and unit tests.
 - `Cargo.toml` / `Cargo.lock` — dependencies (`eframe`, `windows-sys`).
 - `.github/workflows/release.yml` — Windows build, test, and GitHub Release pipeline.
-- `.cargo/config.toml` — optional static GNU-target linking flags (not used by the MSVC CI build).
 
 ## Scope note
 
