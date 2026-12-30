@@ -134,17 +134,22 @@ pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
         ));
     }
 
-    match window.version.as_deref() {
-        Some(version) if version == TARGET_MINECRAFT_VERSION => {}
-        Some(version) => {
-            return Err(format!(
-                "Zordyx Placeholder targets Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) only. The selected window is Minecraft {version}."
-            ));
-        }
-        None => {
-            return Err(format!(
-                "Could not read a Minecraft version from the window title. Zordyx Placeholder targets Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) only."
-            ));
+    // OneClient puts its own version in the window title, so the parsed
+    // version can be the client version instead of the game version.
+    // Accept its Java window without the version check.
+    if !window.is_oneclient() {
+        match window.version.as_deref() {
+            Some(version) if version == TARGET_MINECRAFT_VERSION => {}
+            Some(version) => {
+                return Err(format!(
+                    "Zordyx Placeholder targets Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) only. The selected window is Minecraft {version}."
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "Could not read a Minecraft version from the window title. Zordyx Placeholder targets Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) only."
+                ));
+            }
         }
     }
 

@@ -52,9 +52,11 @@ object PlaceholderAgent {
                 )
 
                 if (!fabricPresent) {
-                    throw IllegalStateException(
-                        "Fabric Loader was not detected in this Minecraft process. " +
-                            "Zordyx Placeholder targets Minecraft ${session.minecraftVersion} with Fabric only."
+                    // Third-party clients can hide or replace Fabric's classes.
+                    // The overlay only needs GLFW, so continue with a warning.
+                    log(
+                        "Fabric Loader was not detected in this Minecraft process; " +
+                            "continuing because the overlay only needs GLFW."
                     )
                 }
 

@@ -57,6 +57,14 @@ impl MinecraftWindow {
         }
     }
 
+    /// True when the window belongs to the OneClient third-party client.
+    pub fn is_oneclient(&self) -> bool {
+        self.title
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("oneclient")
+    }
+
     /// Short process + PID description for the card footer.
     pub fn process_line(&self) -> String {
         let process = self.process.as_deref().unwrap_or("process unavailable");
