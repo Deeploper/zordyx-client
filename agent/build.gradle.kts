@@ -12,6 +12,7 @@ repositories {
 dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("net.java.dev.jna:jna:5.15.0")
+    implementation("org.ow2.asm:asm:9.7.1")
 }
 
 kotlin {
@@ -31,8 +32,8 @@ tasks.jar {
             "Agent-Class" to "dev.zordyx.agent.Agent",
             "Premain-Class" to "dev.zordyx.agent.Agent",
             "Main-Class" to "dev.zordyx.agent.AttachHelper",
-            "Can-Redefine-Classes" to "false",
-            "Can-Retransform-Classes" to "false"
+            "Can-Redefine-Classes" to "true",
+            "Can-Retransform-Classes" to "true"
         )
     }
 
