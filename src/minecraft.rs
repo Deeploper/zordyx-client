@@ -168,6 +168,14 @@ fn classify_window(title: &str, process: Option<&str>) -> Option<Classification>
         return None;
     }
 
+    // Without a process name we only trust titles that follow the exact shape
+    // of a Minecraft game title: `Minecraft`, `Minecraft <version>...`, or
+    // `Minecraft* <version>...`. This rejects things like a browser tab called
+    // "Minecraft Wiki - Chrome".
+    if process.is_none() && !is_strict_game_title(title) {
+        return None;
+    }
+
     let process_lower = process.map(|p| p.to_ascii_lowercase());
     let is_java = matches!(process_lower.as_deref(), Some("javaw.exe" | "java.exe"));
     let is_bedrock = matches!(process_lower.as_deref(), Some("minecraft.windows.exe"));
@@ -190,6 +198,43 @@ fn classify_window(title: &str, process: Option<&str>) -> Option<Classification>
         version: extract_version(title),
         edition,
     })
+}
+
+/// Title-only fallback used when the owning process cannot be queried.
+///
+/// Accepts only `Minecraft`, `Minecraft*` or `Minecraft[ *] <version>` followed
+/// by the end of the title, a prerelease suffix like `-pre1`, or a ` - ...`
+/// session description.
+fn is_strict_game_title(title: &str) -> bool {
+    let lower = title.trim().to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("minecraft") else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    let mut chars = rest.chars();
+    let first = chars.next().unwrap();
+    if first == '*' {
+        let after = rest[1..].trim_start();
+        return after.is_empty() || is_version_prefixed_title(after);
+    }
+    if first.is_ascii_whitespace() {
+        return is_version_prefixed_title(rest.trim_start());
+    }
+    false
+}
+
+fn is_version_prefixed_title(rest: &str) -> bool {
+    let token: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    if !is_version_token(&token) {
+        return false;
+    }
+    let tail = &rest[token.len()..];
+    tail.is_empty() || tail.starts_with(" -") || tail.starts_with('-')
 }
 
 /// Parse a version such as `1.21.11` or `1.26.2` from a Minecraft title.
