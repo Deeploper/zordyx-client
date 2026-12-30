@@ -1,0 +1,70 @@
+name: Build and Release Windows EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag (for example v0.1.0)"
+        required: true
+        default: "v0.1.0"
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Build Windows EXE and publish release
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Run unit tests
+        run: cargo test --locked --target x86_64-pc-windows-msvc
+
+      - name: Build release executable
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Stage executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path stage | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/zordyx-client.exe" "stage/Zordyx-Client.exe"
+          Get-Item "stage/Zordyx-Client.exe" | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          name: Zordyx Client ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          body: |
+            ## Zordyx Client ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+
+            Windows build of Zordyx Client, compiled by GitHub Actions from this repository.
+
+            ### Features
+            - Custom title bar with working minimize and close (X) buttons
+            - Live detection of open Minecraft windows, refreshed every second
+            - Shows detected versions such as `Minecraft 1.21.11` and `Minecraft 1.26.2`
+            - Select a window and click **Inject**
+
+            ### Important
+            **Injection is not implemented in this build.** The Inject button only shows a status notice. Nothing is opened, written to, or modified in the game process.
+
+            ### Run
+            Download `Zordyx-Client.exe` below and run it on 64-bit Windows 10 or 11.
+          files: stage/Zordyx-Client.exe
+          draft: false
+          prerelease: false
+          generate_release_notes: false
