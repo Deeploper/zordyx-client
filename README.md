@@ -19,8 +19,11 @@ The release asset is `Zordyx-Client.exe`, built automatically by GitHub Actions 
 5. Press **Right Alt** while Minecraft is focused to open the overlay.
 6. Drag any empty area of the overlay to move it. Click the **Keybind** button in the right panel and press a new key to rebind it (`Escape` cancels).
 7. Click the toggle or drag the slider to see placeholder config values update.
+8. **Detach without closing Minecraft** in either of two ways:
+   - Click **Detach** in `Zordyx-Client.exe` (the launcher detects the overlay is already injected, shows an **Injected** card and swaps Inject for Detach), or
+   - Click the **Detach** button at the bottom of the overlay's left sidebar while in-game.
 
-The overlay hides automatically when Minecraft is not the foreground process and returns when you focus the game again.
+   Detaching disposes the overlay window, stops its key-poll thread and removes the attach marker; Minecraft keeps running normally. You can click **Inject** again at any time to reload the overlay. Closing Minecraft while attached clears the state automatically the next time the launcher scans.
 
 ## What the overlay shows
 
@@ -28,6 +31,7 @@ The overlay hides automatically when Minecraft is not the foreground process and
 - One section named **Placeholder** (configurable in `config.json`).
 - One module named **Placeholder** (configurable in `config.json`).
 - Right panel: placeholder toggle, placeholder slider, placeholder mode box, **Keybind** button, and decorative placeholder rows.
+- Sidebar bottom: a **Detach** button that unloads the overlay without closing Minecraft.
 - Everything else is labelled Placeholder; there are no real features behind any control.
 
 Rendering is done in Kotlin with Java2D vector drawing, anti-aliasing, fractional metrics and bicubic filtering, scaled by the Windows display scale factor so text and shapes stay crisp on HiDPI screens. The window itself is per-pixel transparent with rounded corners and a soft shadow.
@@ -64,6 +68,8 @@ The overlay writes back keybind changes, toggle/slider changes and the dragged w
    - Accepts only a `javaw.exe` / `java.exe` window whose title version is exactly `1.21.11`.
    - Reads the active account from `%APPDATA%\.minecraft\launcher_accounts.json` (`src/profile.rs`), resolves the skin through Mojang's session server and downloads it with `curl.exe`.
    - Writes `config.json` defaults, unpacks the embedded agent jar and embedded `jlink` attach runtime to `%LOCALAPPDATA%\ZordyxClient\`, then runs a small Java `AttachHelper` with the embedded Java 21 runtime.
+   - Existing-injection detection: the agent writes `session\attached-<pid>.json` while loaded. The launcher checks this marker on every scan (and after Inject/Detach) to show **Injected** and the **Detach** button instead of Inject.
+   - Detach: the launcher writes `session\detach-<pid>.flag`; the agent's poll loop sees it (about every 250 ms), disposes the overlay, stops its thread and deletes the marker. The Detach button inside the overlay calls the same shutdown path directly. Either way Minecraft keeps running, and the launcher can inject again afterwards.
 2. **Java/Attach helper (`agent/src/main/java/.../AttachHelper.java`, `Agent.java`)**
    - Uses the JVM Attach API (`jdk.attach`) to call `loadAgent` on the selected Minecraft PID.
    - `Agent` checks via `Instrumentation` that Fabric Loader classes are loaded in the target JVM before starting the UI.
