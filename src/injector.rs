@@ -63,6 +63,68 @@ impl AppDirs {
     }
 }
 
+/// Marker file the injected agent creates while it is attached. Its presence
+/// is how the launcher detects that the window is already injected.
+pub fn attach_marker_path(pid: u32) -> Result<PathBuf, String> {
+    Ok(AppDirs::resolve()?
+        .session_dir()
+        .join(format!("attached-{pid}.json")))
+}
+
+/// Request file written by the launcher so the agent unloads its overlay.
+pub fn detach_request_path(pid: u32) -> Result<PathBuf, String> {
+    Ok(AppDirs::resolve()?
+        .session_dir()
+        .join(format!("detach-{pid}.flag")))
+}
+
+/// True when the agent attached to `pid` has written its marker file.
+pub fn is_attached(pid: u32) -> bool {
+    let Ok(path) = attach_marker_path(pid) else {
+        return false;
+    };
+    let Ok(text) = fs::read_to_string(&path) else {
+        return false;
+    };
+    text.contains(&format!("\"pid\": {pid}")) || text.contains(&format!("\"pid\":{pid}"))
+}
+
+/// Ask the overlay loaded into `window` to unload itself. Minecraft keeps
+/// running; only the placeholder overlay window and its poll thread stop.
+pub fn detach_placeholder(window: &MinecraftWindow) -> Result<String, String> {
+    if !is_attached(window.pid) {
+        return Err(
+            "The Placeholder overlay is not currently injected into this window.".to_owned(),
+        );
+    }
+
+    let dirs = AppDirs::resolve()?;
+    let session_dir = dirs.session_dir();
+    fs::create_dir_all(&session_dir)
+        .map_err(|e| format!("Could not create {}: {e}", session_dir.display()))?;
+
+    let request = detach_request_path(window.pid)?;
+    fs::write(&request, format!("detach {}\n", window.pid))
+        .map_err(|e| format!("Could not write {}: {e}", request.display()))?;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while std::time::Instant::now() < deadline {
+        if !is_attached(window.pid) {
+            let _ = fs::remove_file(&request);
+            return Ok(format!(
+                "Detached the Placeholder overlay from PID {}. Minecraft keeps running.",
+                window.pid
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    Err(format!(
+        "Detach was requested, but the overlay did not respond within 4 seconds. It will detach as soon as the game processes the request. See {} if the issue persists.",
+        session_dir.join("agent.log").display()
+    ))
+}
+
 /// Inject the placeholder overlay into a running Minecraft: Java Edition
 /// window. Returns a user-facing success message on success.
 pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
@@ -84,6 +146,13 @@ pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
                 "Could not read a Minecraft version from the window title. Zordyx Placeholder targets Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) only."
             ));
         }
+    }
+
+    if is_attached(window.pid) {
+        return Err(format!(
+            "The Placeholder overlay is already injected into this window (PID {}). Use Detach to unload it first.",
+            window.pid
+        ));
     }
 
     let dirs = AppDirs::resolve()?;
@@ -147,8 +216,12 @@ pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
     // Session file consumed by the injected agent.
     let config_path = dirs.config_path();
     let session_path = session_dir.join("session.json");
+    let marker_path = attach_marker_path(window.pid)?;
+    let detach_path = detach_request_path(window.pid)?;
+    let _ = fs::remove_file(&marker_path);
+    let _ = fs::remove_file(&detach_path);
     let session_json = format!(
-        "{{\n  \"minecraftVersion\": \"{}\",\n  \"loader\": \"{}\",\n  \"username\": \"{}\",\n  \"uid\": \"{}\",\n  \"skinPath\": \"{}\",\n  \"configPath\": \"{}\",\n  \"logPath\": \"{}\"\n}}\n",
+        "{{\n  \"minecraftVersion\": \"{}\",\n  \"loader\": \"{}\",\n  \"username\": \"{}\",\n  \"uid\": \"{}\",\n  \"skinPath\": \"{}\",\n  \"configPath\": \"{}\",\n  \"logPath\": \"{}\",\n  \"attachMarkerPath\": \"{}\",\n  \"detachRequestPath\": \"{}\"\n}}\n",
         json_escape(TARGET_MINECRAFT_VERSION),
         json_escape(TARGET_LOADER),
         json_escape(&username),
@@ -156,6 +229,8 @@ pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
         json_escape(&skin_path.to_string_lossy()),
         json_escape(&config_path.to_string_lossy()),
         json_escape(&session_dir.join("agent.log").to_string_lossy()),
+        json_escape(&marker_path.to_string_lossy()),
+        json_escape(&detach_path.to_string_lossy()),
     );
     fs::write(&session_path, session_json)
         .map_err(|e| format!("Could not write {}: {e}", session_path.display()))?;
@@ -192,8 +267,25 @@ pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
         ));
     }
 
+    // The agent writes its attach marker before agentmain returns; wait
+    // briefly so the launcher's "already injected" state is accurate.
+    let mut attached = is_attached(window.pid);
+    for _ in 0..40 {
+        if attached {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        attached = is_attached(window.pid);
+    }
+    if !attached {
+        return Err(format!(
+            "Attach finished, but the overlay did not report in. See {} for details.",
+            session_dir.join("agent.log").display()
+        ));
+    }
+
     Ok(format!(
-        "Placeholder overlay injected into Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) \u{2022} PID {}. Press Right Alt while Minecraft is focused to open it.",
+        "Placeholder overlay injected into Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) \u{2022} PID {}. Press Right Alt while Minecraft is focused; Detach unloads it without closing the game.",
         window.pid
     ))
 }

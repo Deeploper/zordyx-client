@@ -23,7 +23,7 @@ use minecraft::{detect_minecraft_windows, Edition, MinecraftWindow};
 
 const APP_NAME: &str = "Zordyx Client";
 const WINDOW_WIDTH: f32 = 1000.0;
-const WINDOW_HEIGHT: f32 = 660.0;
+const WINDOW_HEIGHT: f32 = 700.0;
 const TITLEBAR_HEIGHT: f32 = 46.0;
 const FOOTER_HEIGHT: f32 = 32.0;
 const RIGHT_PANEL_WIDTH: f32 = 320.0;
@@ -95,8 +95,10 @@ fn main() -> eframe::Result {
 struct ZordyxApp {
     windows: Vec<MinecraftWindow>,
     selected_hwnd: Option<isize>,
-    /// Message shown after pressing Inject.
+    /// Message shown after pressing Inject / Detach.
     inject_notice: Option<String>,
+    /// True when the selected window's process has the overlay loaded.
+    attached: bool,
     last_scan: Instant,
 }
 
@@ -109,6 +111,7 @@ impl ZordyxApp {
             windows: Vec::new(),
             selected_hwnd: None,
             inject_notice: None,
+            attached: false,
             last_scan: Instant::now(),
         };
         app.scan();
@@ -128,6 +131,7 @@ impl ZordyxApp {
             }
         }
         self.windows = found;
+        self.refresh_attached();
     }
 
     fn selected_window(&self) -> Option<&MinecraftWindow> {
@@ -135,10 +139,22 @@ impl ZordyxApp {
         self.windows.iter().find(|window| window.hwnd == selected)
     }
 
+    /// Re-read the agent's attach marker for the selected window. Called on
+    /// every scan, after Inject/Detach, and when the selection changes, so the
+    /// button always reflects whether the overlay is currently loaded.
+    fn refresh_attached(&mut self) {
+        let attached = self
+            .selected_window()
+            .map(|window| injector::is_attached(window.pid))
+            .unwrap_or(false);
+        self.attached = attached;
+    }
+
     fn select_window(&mut self, hwnd: isize) {
         if self.selected_hwnd != Some(hwnd) {
             self.selected_hwnd = Some(hwnd);
             self.inject_notice = None;
+            self.refresh_attached();
         }
     }
 }
@@ -301,8 +317,13 @@ impl ZordyxApp {
         );
 
         child.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let status = if self.attached {
+                "Overlay injected \u{2022} detach anytime"
+            } else {
+                "Placeholder overlay ready"
+            };
             ui.label(
-                RichText::new("Placeholder overlay ready")
+                RichText::new(status)
                     .font(font_semibold(11.5))
                     .color(colors::GREEN),
             );
@@ -570,31 +591,60 @@ impl ZordyxApp {
             target_card(&mut panel, &window);
             panel.add_space(14.0);
 
-            if inject_button(&mut panel, true, "") {
-                self.inject_notice = Some(match injector::inject_placeholder(&window) {
-                    Ok(message) => message,
-                    Err(error) => format!("Injection failed: {error}"),
-                });
-            }
-            panel.add_space(10.0);
+            if self.attached {
+                attached_banner(&mut panel, window.pid);
+                panel.add_space(10.0);
 
-            if let Some(notice) = &self.inject_notice {
-                notice_box(&mut panel, notice);
+                if action_button(&mut panel, true, ActionKind::Detach, "Detach", "") {
+                    self.inject_notice = Some(match injector::detach_placeholder(&window) {
+                        Ok(message) => message,
+                        Err(error) => format!("Detach failed: {error}"),
+                    });
+                    self.refresh_attached();
+                }
+                panel.add_space(10.0);
+
+                if let Some(notice) = &self.inject_notice {
+                    notice_box(&mut panel, notice);
+                } else {
+                    panel.label(
+                        RichText::new(
+                            "Overlay is loaded. Press Right Alt in-game to open it, or click Detach (or the Detach button inside the overlay) to unload it without closing Minecraft.",
+                        )
+                        .font(FontId::proportional(12.0))
+                        .color(colors::TEXT_DIM),
+                    );
+                }
             } else {
-                panel.label(
-                    RichText::new(
-                        "Inject loads the Placeholder overlay into Minecraft 1.21.11 running Fabric. Press Right Alt in-game to open it.",
-                    )
-                    .font(FontId::proportional(12.0))
-                    .color(colors::TEXT_DIM),
-                );
+                if action_button(&mut panel, true, ActionKind::Inject, "Inject", "") {
+                    self.inject_notice = Some(match injector::inject_placeholder(&window) {
+                        Ok(message) => message,
+                        Err(error) => format!("Injection failed: {error}"),
+                    });
+                    self.refresh_attached();
+                }
+                panel.add_space(10.0);
+
+                if let Some(notice) = &self.inject_notice {
+                    notice_box(&mut panel, notice);
+                } else {
+                    panel.label(
+                        RichText::new(
+                            "Inject loads the Placeholder overlay into Minecraft 1.21.11 running Fabric. Press Right Alt in-game to open it.",
+                        )
+                        .font(FontId::proportional(12.0))
+                        .color(colors::TEXT_DIM),
+                    );
+                }
             }
         } else {
             target_placeholder(&mut panel);
             panel.add_space(14.0);
-            let _ = inject_button(
+            let _ = action_button(
                 &mut panel,
                 false,
+                ActionKind::Inject,
+                "Inject",
                 "Select a Minecraft window from the list first",
             );
             panel.add_space(10.0);
@@ -1133,15 +1183,64 @@ fn target_placeholder(ui: &mut Ui) {
     );
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActionKind {
+    Inject,
+    Detach,
+}
+
+/// Green status card shown when the selected window already has the overlay.
+fn attached_banner(ui: &mut Ui, pid: u32) {
+    let width = ui.available_width();
+    let height = 48.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(10),
+        colors::GREEN_SOFT,
+        Stroke::new(1.0, colors::GREEN_BORDER),
+        StrokeKind::Inside,
+    );
+    painter.circle_filled(pos2(rect.left() + 18.0, rect.center().y), 4.0, colors::GREEN);
+    painter.text(
+        pos2(rect.left() + 32.0, rect.top() + 16.0),
+        Align2::LEFT_CENTER,
+        "Injected",
+        font_semibold(13.0),
+        colors::TEXT,
+    );
+    painter.text(
+        pos2(rect.left() + 32.0, rect.top() + 33.0),
+        Align2::LEFT_CENTER,
+        format!("Placeholder overlay active \u{2022} PID {pid}"),
+        FontId::proportional(11.0),
+        colors::TEXT_MUTED,
+    );
+}
+
 /// Returns true only when enabled and clicked.
-fn inject_button(ui: &mut Ui, enabled: bool, disabled_hint: &str) -> bool {
+fn action_button(ui: &mut Ui, enabled: bool, kind: ActionKind, label: &str, disabled_hint: &str) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 50.0), Sense::click());
     let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
 
+    let detach = kind == ActionKind::Detach;
+    let detach_base = Color32::from_rgb(146, 46, 58);
+    let detach_hover = Color32::from_rgb(176, 58, 72);
+    let detach_pressed = Color32::from_rgb(116, 36, 46);
+
     let fill = if !enabled {
         colors::DISABLED_BG
+    } else if detach {
+        if pressed {
+            detach_pressed
+        } else if hovered {
+            detach_hover
+        } else {
+            detach_base
+        }
     } else if pressed {
         colors::ACCENT_PRESSED
     } else if hovered {
@@ -1154,35 +1253,48 @@ fn inject_button(ui: &mut Ui, enabled: bool, disabled_hint: &str) -> bool {
     } else {
         colors::TEXT_DIM
     };
+    let border = if !enabled {
+        colors::BORDER_SUBTLE
+    } else if detach {
+        if hovered {
+            Color32::from_rgb(254, 178, 188)
+        } else {
+            Color32::from_rgb(206, 92, 106)
+        }
+    } else if hovered {
+        colors::ACCENT_LIGHT
+    } else {
+        colors::ACCENT_HOVER
+    };
 
     let painter = ui.painter();
     painter.rect(
         rect,
         CornerRadius::same(11),
         fill,
-        Stroke::new(
-            1.0,
-            if enabled && hovered {
-                colors::ACCENT_LIGHT
-            } else if enabled {
-                colors::ACCENT_HOVER
-            } else {
-                colors::BORDER_SUBTLE
-            },
-        ),
+        Stroke::new(1.0, border),
         StrokeKind::Inside,
     );
 
-    let galley = painter.layout_no_wrap("Inject".to_owned(), font_bold(15.5), text_color);
+    let galley = painter.layout_no_wrap(label.to_owned(), font_bold(15.5), text_color);
     let group_width = 16.0 + 8.0 + galley.size().x;
     let group_left = rect.center().x - group_width / 2.0;
 
-    paint_bolt(
-        painter,
-        pos2(group_left + 7.0, rect.center().y),
-        7.5,
-        text_color,
-    );
+    if detach {
+        paint_eject_icon(
+            painter,
+            pos2(group_left + 8.0, rect.center().y),
+            6.5,
+            text_color,
+        );
+    } else {
+        paint_bolt(
+            painter,
+            pos2(group_left + 7.0, rect.center().y),
+            7.5,
+            text_color,
+        );
+    }
     painter.galley(
         pos2(
             group_left + 24.0,
@@ -1199,6 +1311,22 @@ fn inject_button(ui: &mut Ui, enabled: bool, disabled_hint: &str) -> bool {
         let _ = response.on_hover_text(disabled_hint);
     }
     clicked
+}
+
+fn paint_eject_icon(painter: &Painter, center: Pos2, size: f32, color: Color32) {
+    let triangle = vec![
+        pos2(center.x, center.y - size),
+        pos2(center.x - size * 0.95, center.y + size * 0.22),
+        pos2(center.x + size * 0.95, center.y + size * 0.22),
+    ];
+    painter.add(Shape::convex_polygon(triangle, color, Stroke::NONE));
+    painter.line_segment(
+        [
+            pos2(center.x - size * 0.95, center.y + size * 0.8),
+            pos2(center.x + size * 0.95, center.y + size * 0.8),
+        ],
+        Stroke::new(2.0, color),
+    );
 }
 
 fn paint_bolt(painter: &Painter, center: Pos2, size: f32, color: Color32) {
@@ -1266,9 +1394,9 @@ fn how_it_works(ui: &mut Ui) {
     ui.add_space(8.0);
 
     let steps = [
-        ("1", "Launch Minecraft"),
-        ("2", "Select its window on the left"),
-        ("3", "Press Right Alt in-game"),
+        ("1", "Launch Minecraft 1.21.11 with Fabric"),
+        ("2", "Inject, then press Right Alt in-game"),
+        ("3", "Detach anytime without closing the game"),
     ];
 
     for (number, text) in steps {
