@@ -318,7 +318,7 @@ class GlBridge(loader: ClassLoader) {
             ?: ByteBuffer.allocateDirect(size)
 
     private fun freeNative(buf: ByteBuffer) {
-        if (mMemFree != null) runCatching { mMemFree.invoke(null, buf) }
+        mMemFree?.let { method -> runCatching { method.invoke(null, buf) } }
     }
 
     companion object {
