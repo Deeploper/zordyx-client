@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "zordyx_placeholder",
+  "version": "0.2.0",
+  "name": "Zordyx Placeholder",
+  "description": "Draggable placeholder overlay GUI for Zordyx Client. Contains no gameplay modifications.",
+  "authors": [
+    "Deeploper"
+  ],
+  "license": "All-Rights-Reserved",
+  "environment": "client",
+  "entrypoints": {},
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.21.11",
+    "java": ">=21"
+  }
+}
