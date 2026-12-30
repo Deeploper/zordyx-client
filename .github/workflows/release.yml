@@ -49,6 +49,11 @@ jobs:
           & "$env:JAVA_HOME\bin\jlink.exe" --add-modules java.base,jdk.attach --output $runtime --strip-debug --no-header-files --no-man-pages --compress=2
           if ($LASTEXITCODE -ne 0) { throw "jlink failed" }
           Compress-Archive -Path (Join-Path $runtime "*") -DestinationPath "embedded/attach-runtime.zip" -Force
+          $verify = Join-Path $env:RUNNER_TEMP "zordyx-attach-verify"
+          if (Test-Path $verify) { Remove-Item -Recurse -Force $verify }
+          New-Item -ItemType Directory -Force -Path $verify | Out-Null
+          & tar.exe -xf "embedded/attach-runtime.zip" -C $verify
+          if (-not (Test-Path (Join-Path $verify "bin\java.exe"))) { throw "attach-runtime.zip did not unpack bin\java.exe" }
           Get-Item "embedded/zordyx-agent.jar", "embedded/attach-runtime.zip" | Select-Object Name, Length
 
       - name: Install Rust toolchain
