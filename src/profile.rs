@@ -119,7 +119,7 @@ pub fn download_skin(uuid: &str, out_path: &Path) -> bool {
         return false;
     };
     const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    if bytes.len() < PNG_SIGNATURE.len() || bytes[..8] != PNG_SIGNATURE {
+    if bytes.len() < PNG_SIGNATURE.len() || bytes[..PNG_SIGNATURE.len()] != PNG_SIGNATURE[..] {
         return false;
     }
     if let Some(parent) = out_path.parent() {
