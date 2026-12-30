@@ -69,8 +69,10 @@ object ConfigStore {
             root.addProperty("placeholderToggle", config.placeholderToggle)
             root.addProperty("placeholderSlider", config.placeholderSlider)
             root.addProperty("placeholderMode", config.placeholderMode)
-            if (config.overlayX != null) root.addProperty("overlayX", config.overlayX) else root.add("overlayX", JsonNull.INSTANCE)
-            if (config.overlayY != null) root.addProperty("overlayY", config.overlayY) else root.add("overlayY", JsonNull.INSTANCE)
+            val overlayX = config.overlayX
+            val overlayY = config.overlayY
+            if (overlayX != null) root.addProperty("overlayX", overlayX) else root.add("overlayX", JsonNull.INSTANCE)
+            if (overlayY != null) root.addProperty("overlayY", overlayY) else root.add("overlayY", JsonNull.INSTANCE)
 
             path.parent?.let { Files.createDirectories(it) }
             val pretty = GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n"

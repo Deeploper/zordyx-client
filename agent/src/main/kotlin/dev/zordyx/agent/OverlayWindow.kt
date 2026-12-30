@@ -54,6 +54,9 @@ class OverlayWindow(
 
     init {
         isAlwaysOnTop = true
+        // Never take keyboard focus away from the game window; clicks still work.
+        setFocusableWindowState(false)
+        setAutoRequestFocus(false)
         background = Color(0, 0, 0, 0)
 
         val gc = graphicsConfiguration
@@ -78,8 +81,8 @@ class OverlayWindow(
             if (!isVisible) {
                 clampToScreen()
                 isVisible = true
+                toFront()
             }
-            toFront()
         } else if (isVisible) {
             isVisible = false
         }
