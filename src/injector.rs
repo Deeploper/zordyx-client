@@ -235,6 +235,10 @@ pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
     fs::write(&session_path, session_json)
         .map_err(|e| format!("Could not write {}: {e}", session_path.display()))?;
 
+    // Track log length so we can surface the new root cause if attach fails.
+    let agent_log_path = session_dir.join("agent.log");
+    let log_offset = fs::metadata(&agent_log_path).map(|m| m.len()).unwrap_or(0);
+
     // Ask the JVM Attach API helper to load the agent into the game process.
     let output = Command::new(&java_exe)
         .arg("--add-modules")
@@ -253,6 +257,12 @@ pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
         .map_err(|e| format!("Could not start the attach helper: {e}"))?;
 
     if !output.status.success() {
+        if let Some(reason) = read_agent_failure(&agent_log_path, log_offset) {
+            return Err(format!(
+                "Attach failed: {reason}. See {} for details.",
+                agent_log_path.display()
+            ));
+        }
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let combined = format!("{stdout} {stderr}");
@@ -309,6 +319,24 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
         }
     }
     fs::write(path, bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))
+}
+
+fn read_agent_failure(path: &Path, offset: u64) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let slice = if (offset as usize) < bytes.len() {
+        &bytes[offset as usize..]
+    } else {
+        return None;
+    };
+    let text = String::from_utf8_lossy(slice);
+    let marker = "Agent start failed: ";
+    let idx = text.rfind(marker)?;
+    let line = text[idx + marker.len()..].lines().next()?.trim();
+    if line.is_empty() {
+        None
+    } else {
+        Some(tail(line, 240))
+    }
 }
 
 fn tail(text: &str, max_chars: usize) -> String {

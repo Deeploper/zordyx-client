@@ -65,6 +65,9 @@ object PlaceholderAgent {
 
                 val config = ConfigStore.load(session.configPath)
 
+                // Ensure AWT is not in headless mode before constructing Swing windows.
+                System.setProperty("java.awt.headless", "false")
+
                 var created: OverlayWindow? = null
                 var failure: Throwable? = null
                 SwingUtilities.invokeAndWait {
