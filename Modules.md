@@ -1,0 +1,92 @@
+**Sections**
+__Modules__
+- Combat
+ - Aim Assist
+ - Slient Aim
+ - Slient Aura
+ - Kill Aura
+ - Triggerbot
+ - Autoclicker
+ - Block Hit
+ - Hit Flick
+ - Hit Select
+ - Reach
+ - Sprint
+ - Jump Reset
+ - W Tap
+ - Crystal Aura
+- Visuals
+ - Anti Debuff
+ - Arrows
+ - Chams
+ - Esp
+ - Explosions
+ - Fullbright
+ - Health
+ - Indicators
+ - Item Esp
+ - Name Tags
+ - Projectiles
+ - Block Esp
+ - Spawner Finder
+ - Tracers
+ - Trajectories
+ - Swing Animation
+ - Hand Aura
+ - Jump  Effects
+ - Breadcrumbs
+ - Spectre Sky
+ - Knife
+ - Kill Effect
+ - Ambience
+- Utility
+ - Automace
+ - Anti Fireball
+ - Auto Anchor
+ - Auto Pearl
+ - Clutch
+ - Hit Swap
+ - Panic
+ - Pearl Catch
+ - Scaffold
+ - Shield Break
+ - Target Filtre
+ - Velocity
+ - Windcharge
+ - Anti-AFK
+ - Auto Tool
+ - Block In
+ - Chest Steal
+ - Fast Place
+ - Freecam
+ - MLG
+ - Parkour
+ - SafeWalk
+ - Xray
+ - Auto Totem
+- Network
+ - Backtrack
+ - Blink
+ - Fakelag
+ - Knockback Delay
+- Donut SMP
+ - Light detector
+ - Sound detector
+ - Player Bypass
+ - Prime Chunk
+ - Basefinder
+ - Ancient Debris Finder
+- Other
+ - FPS Optimizer
+ - No click delay
+ - Freelook
+__General__
+- Settings
+- Themes
+- Configs
+- Friends
+- Hud
+ - Donut SMP Region Map
+ - Array List
+ - Logo
+ - Custom Text
