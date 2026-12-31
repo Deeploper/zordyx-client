@@ -15,11 +15,11 @@ public final class Agent {
     }
 
     public static void agentmain(String args, Instrumentation instrumentation) {
-        PlaceholderAgent.start(args == null ? "" : args, fabricDetected(instrumentation), instrumentation);
+        ZordyxAgent.start(args == null ? "" : args, fabricDetected(instrumentation), instrumentation);
     }
 
     public static void premain(String args, Instrumentation instrumentation) {
-        PlaceholderAgent.start(args == null ? "" : args, fabricDetected(instrumentation), instrumentation);
+        ZordyxAgent.start(args == null ? "" : args, fabricDetected(instrumentation), instrumentation);
     }
 
     private static boolean fabricDetected(Instrumentation instrumentation) {

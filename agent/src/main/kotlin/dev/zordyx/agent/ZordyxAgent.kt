@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 import java.util.function.LongConsumer
 
 /**
- * Entry point of the injected internal placeholder overlay. Java's [Agent]
+ * Entry point of the injected internal overlay. Java's [Agent]
  * calls [start] from the Minecraft JVM.
  *
  * The overlay renders directly inside Minecraft's OpenGL window through a
@@ -21,7 +21,7 @@ import java.util.function.LongConsumer
  * callback, restores the cursor mode, disposes GL resources and deletes the
  * marker, leaving Minecraft running untouched.
  */
-object PlaceholderAgent {
+object ZordyxAgent {
     private val lock = Any()
 
     @Volatile
@@ -37,7 +37,7 @@ object PlaceholderAgent {
     fun start(sessionPathText: String, fabricPresent: Boolean, instrumentation: Instrumentation?) {
         synchronized(lock) {
             if (running) {
-                log("Placeholder overlay is already attached; showing it again")
+                log("Overlay is already attached; showing it again")
                 overlayRef?.isOpen = true
                 return
             }
@@ -47,7 +47,7 @@ object PlaceholderAgent {
                 val session = SessionStore.load(sessionPath)
                 logFile = session.logPath
                 log(
-                    "Starting internal Placeholder overlay for ${session.username} " +
+                    "Starting internal overlay for ${session.username} " +
                         "(target: Minecraft ${session.minecraftVersion} ${session.loader})"
                 )
 
@@ -101,7 +101,7 @@ object PlaceholderAgent {
                 running = true
                 writeMarker(session)
 
-                log("Internal Placeholder overlay ready (keybind: ${config.keybind})")
+                log("Internal overlay ready (keybind: ${config.keybind})")
             } catch (error: Throwable) {
                 running = false
                 SwapHook.clearCallback()
@@ -142,7 +142,7 @@ object PlaceholderAgent {
             running = false
             overlayRef = null
             SwapHook.clearCallback()
-            log("Detaching internal placeholder overlay ($reason)")
+            log("Detaching internal overlay ($reason)")
 
             try {
                 session.attachMarkerPath?.let { Files.deleteIfExists(it) }
@@ -153,7 +153,7 @@ object PlaceholderAgent {
             } catch (_: Throwable) {
             }
 
-            log("Internal placeholder overlay detached; Minecraft keeps running")
+            log("Internal overlay detached; Minecraft keeps running")
         }
     }
 

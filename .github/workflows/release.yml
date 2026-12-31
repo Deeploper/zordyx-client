@@ -35,7 +35,7 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: Build Kotlin/Java placeholder agent
+      - name: Build Kotlin/Java overlay agent
         working-directory: agent
         run: gradle --no-daemon clean jar
 
@@ -86,21 +86,21 @@ jobs:
             Windows build of Zordyx Client, compiled by GitHub Actions from this repository.
 
             ### Target
-            - **Minecraft 1.21.11 with Fabric Loader only** (Java Edition).
+            - **Minecraft 1.21.11 with Fabric Loader only**.
             - The injector checks the selected window version and the agent verifies that Fabric Loader is present in the game JVM.
 
             ### Features
             - Custom title bar with working minimize and close (X) buttons in the Rust launcher
             - Live detection of open Minecraft windows, refreshed every second
-            - **Inject** attaches the Kotlin/Java placeholder agent to the selected Minecraft 1.21.11 Fabric process
-            - Draggable, anti-aliased, high-DPI overlay GUI styled after the provided Zordyx mockup
+            - **Inject** attaches the Kotlin/Java overlay agent to the selected Minecraft 1.21.11 Fabric process
+            - Glass overlay GUI with the blue key logo, sidebar navigation, module list and module settings
             - Shows the player's username, UID (same as username) and the skin head from the active Minecraft account
-            - One section named **Placeholder** and one module named **Placeholder**; everything in the overlay is placeholder
-            - Opens/closes with **Right Alt** while Minecraft is focused; click the Keybind button in the overlay to rebind it
-            - Config saved to `%APPDATA%\ZordyxClient\config.json` with placeholder values
+            - Sections: Combat, Movement, Render, Player, Util and Other (AutoBuy); every module has its own settings
+            - Opens/closes with **Right Alt** while Minecraft is focused
+            - Config saved to `%APPDATA%\ZordyxClient\config.json` (selected section, selected module and every setting value)
 
             ### Important
-            No real modules, cheats, mixins, or gameplay modifications are included. The overlay is UI-only and named Placeholder throughout.
+            No real modules, cheats, mixins, or gameplay modifications are included. The overlay is UI-only.
 
             ### Run
             1. Launch Minecraft **1.21.11 with Fabric** and join a world.

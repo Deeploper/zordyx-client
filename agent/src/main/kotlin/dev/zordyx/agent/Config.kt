@@ -8,27 +8,70 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.util.Locale
+import kotlin.math.roundToInt
 
-/** User-editable placeholder configuration stored as config.json. */
+/**
+ * User configuration stored as config.json: the overlay keybind, the last
+ * selected section/module, every module setting value and the window position.
+ */
 data class Config(
     var keybind: String = "Right Alt",
-    var sectionName: String = "Placeholder",
-    var moduleName: String = "Placeholder",
-    var placeholderToggle: Boolean = true,
-    var placeholderSlider: Int = 50,
-    var placeholderMode: String = "Placeholder",
+    var section: String = "combat",
+    var module: String = "aura",
+    val values: LinkedHashMap<String, String> = LinkedHashMap(),
     var overlayX: Int? = null,
     var overlayY: Int? = null
-)
+) {
+    private fun key(module: Module, setting: Setting): String =
+        "${module.sectionId}.${module.id}.${setting.id}"
+
+    fun bool(module: Module, setting: Setting.Toggle): Boolean =
+        values[key(module, setting)]?.toBooleanStrictOrNull() ?: setting.defaultOn
+
+    fun setBool(module: Module, setting: Setting.Toggle, value: Boolean) {
+        values[key(module, setting)] = value.toString()
+    }
+
+    fun number(module: Module, setting: Setting.Slider): Float =
+        (values[key(module, setting)]?.toFloatOrNull() ?: setting.default)
+            .coerceIn(setting.min, setting.max)
+
+    fun setNumber(module: Module, setting: Setting.Slider, value: Float) {
+        val clamped = value.coerceIn(setting.min, setting.max)
+        val snapped = setting.min + ((clamped - setting.min) / setting.step).roundToInt() * setting.step
+        val text = String.format(Locale.US, "%.3f", snapped).trimEnd('0').trimEnd('.')
+        values[key(module, setting)] = text.ifEmpty { "0" }
+    }
+
+    fun optionIndex(module: Module, setting: Setting.Dropdown): Int {
+        val stored = values[key(module, setting)] ?: return setting.defaultIndex.coerceIn(setting.options.indices)
+        val index = setting.options.indexOf(stored)
+        return if (index >= 0) index else setting.defaultIndex.coerceIn(setting.options.indices)
+    }
+
+    fun setOptionIndex(module: Module, setting: Setting.Dropdown, index: Int) {
+        values[key(module, setting)] = setting.options[index.coerceIn(setting.options.indices)]
+    }
+
+    fun swatchIndex(module: Module, setting: Setting.Swatch): Int =
+        (values[key(module, setting)]?.toFloatOrNull()?.toInt() ?: 0)
+            .coerceIn(ModuleCatalog.swatches.indices)
+
+    fun setSwatchIndex(module: Module, setting: Setting.Swatch, index: Int) {
+        values[key(module, setting)] = index.coerceIn(ModuleCatalog.swatches.indices).toString()
+    }
+}
 
 object ConfigStore {
     fun load(path: Path): Config {
         val config = Config()
         if (!Files.exists(path)) {
+            normalize(config)
             save(path, config)
             return config
         }
-        return try {
+        try {
             val root = JsonParser.parseString(Files.readString(path)).asJsonObject
 
             fun str(name: String): String? {
@@ -47,32 +90,56 @@ object ConfigStore {
             }
 
             str("keybind")?.let { config.keybind = it }
-            str("sectionName")?.let { config.sectionName = it }
-            str("moduleName")?.let { config.moduleName = it }
-            bool("placeholderToggle")?.let { config.placeholderToggle = it }
-            int("placeholderSlider")?.let { config.placeholderSlider = it.coerceIn(0, 100) }
-            str("placeholderMode")?.let { config.placeholderMode = it }
+            str("section")?.let { config.section = it }
+            str("module")?.let { config.module = it }
+            val values = root.get("values")
+            if (values != null && values.isJsonObject) {
+                for ((name, element) in values.asJsonObject.entrySet()) {
+                    if (element.isJsonPrimitive) {
+                        config.values[name] = element.asString
+                    }
+                }
+            }
             int("overlayX")?.let { config.overlayX = it }
             int("overlayY")?.let { config.overlayY = it }
-            config
+            normalize(config)
+            return config
         } catch (_: Throwable) {
-            config
+            normalize(config)
+            return config
         }
+    }
+
+    private fun normalize(config: Config) {
+        val section = ModuleCatalog.section(config.section) ?: ModuleCatalog.sections.first()
+        config.section = section.id
+        val module = ModuleCatalog.module(section.id, config.module) ?: section.modules.first()
+        config.module = module.id
     }
 
     fun save(path: Path, config: Config) {
         try {
             val root = JsonObject()
             root.addProperty("keybind", config.keybind)
-            root.addProperty("sectionName", config.sectionName)
-            root.addProperty("moduleName", config.moduleName)
-            root.addProperty("placeholderToggle", config.placeholderToggle)
-            root.addProperty("placeholderSlider", config.placeholderSlider)
-            root.addProperty("placeholderMode", config.placeholderMode)
+            root.addProperty("section", config.section)
+            root.addProperty("module", config.module)
             val overlayX = config.overlayX
             val overlayY = config.overlayY
             if (overlayX != null) root.addProperty("overlayX", overlayX) else root.add("overlayX", JsonNull.INSTANCE)
             if (overlayY != null) root.addProperty("overlayY", overlayY) else root.add("overlayY", JsonNull.INSTANCE)
+
+            val values = JsonObject()
+            for ((name, raw) in config.values) {
+                when {
+                    raw == "true" -> values.addProperty(name, true)
+                    raw == "false" -> values.addProperty(name, false)
+                    else -> {
+                        val number = raw.toDoubleOrNull()
+                        if (number != null) values.addProperty(name, number) else values.addProperty(name, raw)
+                    }
+                }
+            }
+            root.add("values", values)
 
             path.parent?.let { Files.createDirectories(it) }
             val pretty = GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n"
@@ -84,7 +151,7 @@ object ConfigStore {
                 Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING)
             }
         } catch (error: Throwable) {
-            PlaceholderAgent.log("Config save failed: ${error.message}")
+            ZordyxAgent.log("Config save failed: ${error.message}")
         }
     }
 }

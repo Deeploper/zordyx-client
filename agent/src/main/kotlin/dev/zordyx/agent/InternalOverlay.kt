@@ -14,9 +14,9 @@ import kotlin.math.roundToInt
  * Internal OpenGL overlay drawn directly inside Minecraft's window on the
  * game's Render thread via [SwapHook].
  *
- * All UI pixels (shapes, icons, text) are painted by Java2D into one ARGB
- * image ([UiRenderer]). That image is uploaded as a single RGBA texture and
- * drawn as one textured quad. No glyph atlas, no per-glyph quads.
+ * The whole glass UI is painted by Java2D into one ARGB image ([UiRenderer]),
+ * uploaded as one RGBA texture and drawn as one textured quad. Right Alt
+ * (configurable in config.json) opens and closes it.
  */
 class InternalOverlay(
     private val gl: GlBridge,
@@ -38,25 +38,20 @@ class InternalOverlay(
 
     // Uniform locations
     private var uResolution = -1
-    private var uMode = -1
-    private var uRect = -1
-    private var uRadius = -1
-    private var uFill = -1
-    private var uStroke = -1
-    private var uStrokeWidth = -1
+    private var uTint = -1
     private var uTex = -1
 
-    // Cached UI texture state
+    // UI texture cache state
     private var uiDirty = true
+    private var revision = 0L
+    private var lastRevision = -1L
     private var lastRenderScale = -1f
-    private var lastDetachHovered = false
-    private var lastCapturing = false
-    private var lastKeybind = ""
-    private var lastToggle = false
-    private var lastSlider = -1
-    private var lastMode = ""
-    private var lastSection = ""
-    private var lastModule = ""
+    private var lastHoverNav: String? = null
+    private var lastHoverModule: String? = null
+    private var lastHoverSetting: String? = null
+    private var lastHoverDetach = false
+    private var lastActiveSetting: String? = null
+    private var hasRendered = false
 
     private val skin: BufferedImage? = run {
         try {
@@ -80,11 +75,16 @@ class InternalOverlay(
     private var panelY = -1f
     private var wasMouseDown = false
     private var draggingWindow = false
-    private var draggingSlider = false
-    private var detachHovered = false
-    private var capturingKey = false
+    private var activeSlider: Setting.Slider? = null
+    private var activeSliderModule: Module? = null
     private var grabDx = 0f
     private var grabDy = 0f
+
+    // Hover state in logical coordinates
+    private var hoverNav: String? = null
+    private var hoverModule: String? = null
+    private var hoverSetting: String? = null
+    private var hoverDetach = false
 
     // Key polling (render thread only)
     private val previousKeys = HashMap<Int, Boolean>()
@@ -127,25 +127,14 @@ class InternalOverlay(
             previousKeys[code] = down
         }
 
-        if (focused) {
-            if (capturingKey) {
-                if (pressed != null) {
-                    capturingKey = false
-                    if (pressed != "Escape") {
-                        config.keybind = pressed
-                        ConfigStore.save(session.configPath, config)
-                        PlaceholderAgent.log("Keybind changed to $pressed")
-                    }
-                }
-            } else if (pressed != null && pressed == config.keybind) {
-                isOpen = !isOpen
-                if (isOpen) {
-                    uiDirty = true
-                } else {
-                    draggingWindow = false
-                    draggingSlider = false
-                    restoreCursorIfNeeded(window)
-                }
+        if (focused && pressed != null && pressed == config.keybind) {
+            isOpen = !isOpen
+            uiDirty = true
+            if (!isOpen) {
+                draggingWindow = false
+                activeSlider = null
+                activeSliderModule = null
+                restoreCursorIfNeeded(window)
             }
         }
 
@@ -155,7 +144,7 @@ class InternalOverlay(
             return
         }
 
-        // Unlock cursor while overlay is open so user can click controls.
+        // Unlock cursor while overlay is open so the user can click controls.
         if (!cursorWasOverridden) {
             savedCursorMode = gl.getCursorMode(window)
             if (savedCursorMode != GlBridge.GLFW_CURSOR_NORMAL) {
@@ -168,71 +157,93 @@ class InternalOverlay(
         val (fbW, fbH) = gl.getFramebufferSize(window)
         if (winW <= 0 || winH <= 0 || fbW <= 0 || fbH <= 0) return
 
-        // Scale the overlay to fit comfortably inside the Minecraft window.
-        val fitScale = min(winW * 0.9f / LOGICAL_WF, winH * 0.9f / LOGICAL_HF)
+        // Fit the overlay comfortably inside the Minecraft window.
+        val fitScale = min(winW * 0.92f / UiLayout.WIDTH, winH * 0.92f / UiLayout.HEIGHT)
             .coerceIn(0.45f, 1.35f)
 
         if (panelX < 0f || panelY < 0f) {
             val savedX = config.overlayX?.toFloat()
             val savedY = config.overlayY?.toFloat()
-            panelX = savedX ?: ((winW - LOGICAL_WF * fitScale) * 0.5f)
-            panelY = savedY ?: ((winH - LOGICAL_HF * fitScale) * 0.5f)
+            panelX = savedX ?: ((winW - UiLayout.WIDTH * fitScale) * 0.5f)
+            panelY = savedY ?: ((winH - UiLayout.HEIGHT * fitScale) * 0.5f)
         }
-        panelX = panelX.coerceIn(-LOGICAL_WF * fitScale * 0.6f, winW - LOGICAL_WF * fitScale * 0.4f)
+        panelX = panelX.coerceIn(-UiLayout.WIDTH * fitScale * 0.6f, winW - UiLayout.WIDTH * fitScale * 0.4f)
         panelY = panelY.coerceIn(0f, winH - 60f)
 
-        // Handle mouse input mapped into logical (960 x 600) coordinates.
+        // Map the cursor into logical (980 x 620) coordinates.
         val (mx, my) = gl.getCursorPos(window)
         val mouseDown = gl.isMouseDown(window, 0)
-        val lx = ((mx.toFloat() - panelX) / fitScale)
-        val ly = ((my.toFloat() - panelY) / fitScale)
+        val lx = (mx.toFloat() - panelX) / fitScale
+        val ly = (my.toFloat() - panelY) / fitScale
 
-        detachHovered = !capturingKey && inRect(lx, ly, 40f, 518f, 168f, 42f)
+        val section = selectedSection()
+        val module = selectedModule(section)
+        val navIndex = navIndexAt(lx, ly)
+        val moduleIndex = moduleIndexAt(section, lx, ly)
+        val row = settingRowAt(module, lx, ly)
+        val overDetail = UiLayout.detail.contains(lx, ly)
 
-        if (mouseDown && !wasMouseDown && !capturingKey) {
-            if (inRect(lx, ly, 0f, 0f, LOGICAL_WF, LOGICAL_HF)) {
-                when {
-                    isDetachHit(lx, ly) -> {
-                        wasMouseDown = true
-                        closeAndRestoreCursor(window)
-                        dispose()
-                        onDetachRequested()
-                        return
+        // Update hover highlight state.
+        val newHoverNav = navIndex?.let { ModuleCatalog.navItem(it)?.key }
+        val newHoverModule = moduleIndex?.let { section.modules[it].id }
+        val newHoverSetting = if (overDetail) row?.setting?.id else null
+        val newHoverDetach = UiLayout.detach.contains(lx, ly)
+        if (newHoverNav != hoverNav || newHoverModule != hoverModule ||
+            newHoverSetting != hoverSetting || newHoverDetach != hoverDetach
+        ) {
+            hoverNav = newHoverNav
+            hoverModule = newHoverModule
+            hoverSetting = newHoverSetting
+            hoverDetach = newHoverDetach
+            uiDirty = true
+        }
+
+        // Mouse interaction.
+        if (mouseDown && !wasMouseDown) {
+            when {
+                newHoverDetach -> {
+                    wasMouseDown = true
+                    closeAndRestoreCursor(window)
+                    dispose()
+                    onDetachRequested()
+                    return
+                }
+                navIndex != null -> selectNav(navIndex)
+                moduleIndex != null -> {
+                    val target = section.modules[moduleIndex]
+                    if (config.module != target.id) {
+                        config.module = target.id
+                        markChanged(save = true)
                     }
-                    isToggleHit(lx, ly) -> {
-                        config.placeholderToggle = !config.placeholderToggle
-                        ConfigStore.save(session.configPath, config)
-                        uiDirty = true
-                    }
-                    isSliderHit(lx, ly) -> {
-                        draggingSlider = true
-                        updateSlider(lx)
-                    }
-                    isKeybindHit(lx, ly) -> {
-                        capturingKey = true
-                        uiDirty = true
-                    }
-                    isModuleHit(lx, ly) -> {
-                        // Already selected module.
-                    }
-                    else -> {
-                        draggingWindow = true
-                        grabDx = mx.toFloat() - panelX
-                        grabDy = my.toFloat() - panelY
-                    }
+                }
+                overDetail && row != null -> handleSettingPress(module, row, lx, ly)
+                UiLayout.shell.contains(lx, ly) -> {
+                    draggingWindow = true
+                    grabDx = mx.toFloat() - panelX
+                    grabDy = my.toFloat() - panelY
                 }
             }
         } else if (mouseDown && wasMouseDown) {
-            if (draggingSlider) {
-                updateSlider(lx)
+            val slider = activeSlider
+            val sliderModule = activeSliderModule
+            if (slider != null && sliderModule != null) {
+                val sliderRow = UiLayout.settingsRows(sliderModule).firstOrNull { it.setting === slider }
+                if (sliderRow != null) {
+                    config.setNumber(sliderModule, slider, UiLayout.sliderValueAt(sliderRow, slider, lx))
+                    revision++
+                    uiDirty = true
+                }
             } else if (draggingWindow) {
                 panelX = mx.toFloat() - grabDx
                 panelY = my.toFloat() - grabDy
             }
         } else if (!mouseDown && wasMouseDown) {
-            if (draggingSlider) {
-                draggingSlider = false
+            if (activeSlider != null) {
+                activeSlider = null
+                activeSliderModule = null
                 ConfigStore.save(session.configPath, config)
+                revision++
+                uiDirty = true
             }
             if (draggingWindow) {
                 draggingWindow = false
@@ -243,7 +254,7 @@ class InternalOverlay(
         }
         wasMouseDown = mouseDown
 
-        // Save GL state, draw internal overlay, restore GL state.
+        // Save GL state, draw the overlay, restore GL state.
         val prevProgram = gl.glGetInteger(GlBridge.GL_CURRENT_PROGRAM)
         val prevVao = gl.glGetInteger(GlBridge.GL_VERTEX_ARRAY_BINDING)
         val prevVbo = gl.glGetInteger(GlBridge.GL_ARRAY_BUFFER_BINDING)
@@ -303,6 +314,9 @@ class InternalOverlay(
 
     fun closeAndRestoreCursor(window: Long) {
         isOpen = false
+        draggingWindow = false
+        activeSlider = null
+        activeSliderModule = null
         restoreCursorIfNeeded(window)
     }
 
@@ -338,6 +352,85 @@ class InternalOverlay(
     }
 
     // ------------------------------------------------------------------
+    // Hit testing / config updates
+    // ------------------------------------------------------------------
+
+    private fun selectedSection(): Section =
+        ModuleCatalog.section(config.section) ?: ModuleCatalog.sections.first()
+
+    private fun selectedModule(section: Section): Module =
+        ModuleCatalog.module(section.id, config.module) ?: section.modules.first()
+
+    private fun navIndexAt(lx: Float, ly: Float): Int? {
+        for (i in 0 until ModuleCatalog.navCount) {
+            if (UiLayout.navRect(i).contains(lx, ly)) return i
+        }
+        return null
+    }
+
+    private fun moduleIndexAt(section: Section, lx: Float, ly: Float): Int? {
+        for (i in section.modules.indices) {
+            if (UiLayout.moduleRect(i).contains(lx, ly)) return i
+        }
+        return null
+    }
+
+    private fun settingRowAt(module: Module, lx: Float, ly: Float): SettingRow? =
+        UiLayout.settingsRows(module).firstOrNull { it.rect.contains(lx, ly) }
+
+    private fun selectNav(index: Int) {
+        val item = ModuleCatalog.navItem(index) ?: return
+        val targetSection = ModuleCatalog.section(item.sectionId) ?: return
+        val targetModule = item.moduleId?.let { ModuleCatalog.module(targetSection.id, it) }
+            ?: targetSection.modules.first()
+        if (config.section != targetSection.id || config.module != targetModule.id) {
+            config.section = targetSection.id
+            config.module = targetModule.id
+            markChanged(save = true)
+        }
+    }
+
+    private fun handleSettingPress(module: Module, row: SettingRow, lx: Float, ly: Float) {
+        when (val setting = row.setting) {
+            is Setting.Toggle -> {
+                if (row.rect.contains(lx, ly)) {
+                    config.setBool(module, setting, !config.bool(module, setting))
+                    markChanged(save = true)
+                }
+            }
+            is Setting.Dropdown -> {
+                if (UiLayout.dropdownRect(row).contains(lx, ly)) {
+                    val next = (config.optionIndex(module, setting) + 1) % setting.options.size
+                    config.setOptionIndex(module, setting, next)
+                    markChanged(save = true)
+                }
+            }
+            is Setting.Swatch -> {
+                if (UiLayout.swatchHit(row).contains(lx, ly)) {
+                    val next = (config.swatchIndex(module, setting) + 1) % ModuleCatalog.swatches.size
+                    config.setSwatchIndex(module, setting, next)
+                    markChanged(save = true)
+                }
+            }
+            is Setting.Slider -> {
+                if (UiLayout.sliderHit(row).contains(lx, ly)) {
+                    activeSlider = setting
+                    activeSliderModule = module
+                    config.setNumber(module, setting, UiLayout.sliderValueAt(row, setting, lx))
+                    revision++
+                    uiDirty = true
+                }
+            }
+        }
+    }
+
+    private fun markChanged(save: Boolean) {
+        revision++
+        uiDirty = true
+        if (save) ConfigStore.save(session.configPath, config)
+    }
+
+    // ------------------------------------------------------------------
     // OpenGL initialization
     // ------------------------------------------------------------------
 
@@ -362,12 +455,7 @@ class InternalOverlay(
         program = prog
 
         uResolution = gl.glGetUniformLocation(prog, "uResolution")
-        uMode = gl.glGetUniformLocation(prog, "uMode")
-        uRect = gl.glGetUniformLocation(prog, "uRect")
-        uRadius = gl.glGetUniformLocation(prog, "uRadius")
-        uFill = gl.glGetUniformLocation(prog, "uFill")
-        uStroke = gl.glGetUniformLocation(prog, "uStroke")
-        uStrokeWidth = gl.glGetUniformLocation(prog, "uStrokeWidth")
+        uTint = gl.glGetUniformLocation(prog, "uTint")
         uTex = gl.glGetUniformLocation(prog, "uTex")
 
         vao = gl.glGenVertexArrays()
@@ -379,7 +467,7 @@ class InternalOverlay(
         gl.glEnableVertexAttribArray(1)
         gl.glVertexAttribPointer(1, 2, GlBridge.GL_FLOAT, false, 16, 8L)
 
-        PlaceholderAgent.log("Internal OpenGL overlay initialized (single-texture UI, skin=${skin != null})")
+        ZordyxAgent.log("Internal OpenGL overlay initialized (single-texture UI, skin=${skin != null})")
     }
 
     private fun compileShader(type: Int, src: String): Int {
@@ -400,43 +488,39 @@ class InternalOverlay(
 
     private fun renderUi(ox: Float, oy: Float, s: Float, dpiX: Float, dpiY: Float) {
         val dpi = ((dpiX + dpiY) * 0.5f).coerceIn(0.5f, 3f)
-        val renderScale = (s * dpi).coerceIn(0.4f, 3f)
+        val renderScale = (s * dpi).coerceIn(0.4f, 2.2f)
+        val module = selectedModule(selectedSection())
+        val activeId = activeSlider?.takeIf { activeSliderModule == module }?.id
 
-        if (detachHovered != lastDetachHovered || capturingKey != lastCapturing ||
-            config.keybind != lastKeybind || config.placeholderToggle != lastToggle ||
-            config.placeholderSlider != lastSlider || config.placeholderMode != lastMode ||
-            config.sectionName != lastSection || config.moduleName != lastModule ||
-            abs(renderScale - lastRenderScale) > 0.001f
+        if (!hasRendered || revision != lastRevision ||
+            hoverNav != lastHoverNav || hoverModule != lastHoverModule ||
+            hoverSetting != lastHoverSetting || hoverDetach != lastHoverDetach ||
+            activeId != lastActiveSetting || abs(renderScale - lastRenderScale) > 0.001f
         ) {
             uiDirty = true
         }
 
         if (uiDirty || uiTex == 0) {
-            lastDetachHovered = detachHovered
-            lastCapturing = capturingKey
-            lastKeybind = config.keybind
-            lastToggle = config.placeholderToggle
-            lastSlider = config.placeholderSlider
-            lastMode = config.placeholderMode
-            lastSection = config.sectionName
-            lastModule = config.moduleName
+            lastRevision = revision
+            lastHoverNav = hoverNav
+            lastHoverModule = hoverModule
+            lastHoverSetting = hoverSetting
+            lastHoverDetach = hoverDetach
+            lastActiveSetting = activeId
             lastRenderScale = renderScale
 
-            val image = UiRenderer(session, config, skin, capturingKey, detachHovered).render(renderScale.toDouble())
+            val image = UiRenderer(
+                session, config, skin,
+                UiVisualState(hoverNav, hoverModule, hoverDetach, hoverSetting, activeId)
+            ).render(renderScale.toDouble())
             uploadUi(image)
             uiDirty = false
+            hasRendered = true
         }
 
-        val w = LOGICAL_WF * s
-        val h = LOGICAL_HF * s
         gl.glBindTexture(GlBridge.GL_TEXTURE_2D, uiTex)
-        gl.glUniform1i(uMode, 1)
-        gl.glUniform4f(uRect, ox, oy, w, h)
-        gl.glUniform1f(uRadius, 0f)
-        gl.glUniform4f(uFill, 1f, 1f, 1f, 1f)
-        gl.glUniform4f(uStroke, 0f, 0f, 0f, 0f)
-        gl.glUniform1f(uStrokeWidth, 0f)
-        emitQuad(ox, oy, w, h, 0f, 0f, 1f, 1f)
+        gl.glUniform4f(uTint, 1f, 1f, 1f, 1f)
+        emitQuad(ox, oy, UiLayout.WIDTH * s, UiLayout.HEIGHT * s, 0f, 0f, 1f, 1f)
     }
 
     private fun uploadUi(image: BufferedImage) {
@@ -487,40 +571,14 @@ class InternalOverlay(
         gl.glDrawArrays(GlBridge.GL_TRIANGLES, 0, 6)
     }
 
-    // ------------------------------------------------------------------
-    // Hit testing
-    // ------------------------------------------------------------------
-
-    private fun inRect(px: Float, py: Float, x: Float, y: Float, w: Float, h: Float): Boolean =
-        px >= x && px <= x + w && py >= y && py <= y + h
-
-    private fun isToggleHit(x: Float, y: Float) = inRect(x, y, 874f, 118f, 60f, 42f)
-    private fun isSliderHit(x: Float, y: Float) = inRect(x, y, 558f, 182f, 376f, 46f)
-    private fun isKeybindHit(x: Float, y: Float) = inRect(x, y, 798f, 302f, 130f, 44f)
-    private fun isModuleHit(x: Float, y: Float) = inRect(x, y, 244f, 128f, 288f, 54f)
-    private fun isDetachHit(x: Float, y: Float) = inRect(x, y, 40f, 518f, 168f, 42f)
-
-    private fun updateSlider(logicalX: Float) {
-        val value = (((logicalX - 572f) / 350f) * 100f).roundToInt().coerceIn(0, 100)
-        if (value != config.placeholderSlider) {
-            config.placeholderSlider = value
-            uiDirty = true
-        }
-    }
-
     companion object {
-        private const val LOGICAL_WF = 960f
-        private const val LOGICAL_HF = 600f
-
         private const val VERTEX_SHADER = """
             #version 150 core
             in vec2 aPos;
             in vec2 aUV;
             uniform vec2 uResolution;
-            out vec2 vPos;
             out vec2 vUV;
             void main() {
-                vPos = aPos;
                 vUV = aUV;
                 vec2 ndc = (aPos / uResolution) * 2.0 - 1.0;
                 gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
@@ -529,23 +587,17 @@ class InternalOverlay(
 
         private const val FRAGMENT_SHADER = """
             #version 150 core
-            in vec2 vPos;
             in vec2 vUV;
             out vec4 fragColor;
 
-            uniform int uMode;
-            uniform vec4 uRect;
-            uniform float uRadius;
-            uniform vec4 uFill;
-            uniform vec4 uStroke;
-            uniform float uStrokeWidth;
+            uniform vec4 uTint;
             uniform sampler2D uTex;
 
             void main() {
                 vec4 texel = texture(uTex, vUV);
-                float a = texel.a * uFill.a;
-                if (a < 0.004) discard;
-                fragColor = vec4(texel.rgb * uFill.rgb, a);
+                float a = texel.a * uTint.a;
+                if (a < 0.002) discard;
+                fragColor = vec4(texel.rgb * uTint.rgb, a);
             }
         """
     }

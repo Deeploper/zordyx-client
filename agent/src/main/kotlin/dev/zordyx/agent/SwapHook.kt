@@ -53,12 +53,12 @@ object SwapHook {
             try {
                 instrumentation.retransformClasses(glfwClass)
                 System.setProperty(INSTALLED_PROPERTY, "true")
-                PlaceholderAgent.log("Hooked $TARGET_CLASS.glfwSwapBuffers(long)")
+                ZordyxAgent.log("Hooked $TARGET_CLASS.glfwSwapBuffers(long)")
             } finally {
                 instrumentation.removeTransformer(transformer)
             }
         } else {
-            PlaceholderAgent.log("Rebound existing $TARGET_CLASS.glfwSwapBuffers hook")
+            ZordyxAgent.log("Rebound existing $TARGET_CLASS.glfwSwapBuffers hook")
         }
 
         return glfwClass.classLoader ?: ClassLoader.getSystemClassLoader()

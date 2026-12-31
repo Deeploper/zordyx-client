@@ -2,7 +2,7 @@
 name = "zordyx-client"
 version = "0.2.0"
 edition = "2021"
-description = "Zordyx Client - Minecraft 1.21.11 Fabric window detector and placeholder overlay injector"
+description = "Zordyx Client - Minecraft 1.21.11 Fabric window detector and overlay injector"
 publish = false
 
 [dependencies]

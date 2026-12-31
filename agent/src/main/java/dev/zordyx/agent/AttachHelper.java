@@ -4,7 +4,7 @@ import com.sun.tools.attach.VirtualMachine;
 
 /**
  * Tiny helper run by the embedded jlink runtime. It attaches to the selected
- * Minecraft JVM and asks it to load the placeholder agent jar.
+ * Minecraft JVM and asks it to load the Zordyx overlay agent jar.
  *
  * Usage: AttachHelper &lt;pid&gt; &lt;agent-jar&gt; &lt;session-json&gt;
  */

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "zordyx_placeholder",
+  "id": "zordyx_client",
   "version": "0.2.0",
-  "name": "Zordyx Placeholder",
-  "description": "Draggable placeholder overlay GUI for Zordyx Client. Contains no gameplay modifications.",
+  "name": "Zordyx Client",
+  "description": "Zordyx Client glass overlay GUI. Contains no gameplay modifications.",
   "authors": [
     "Deeploper"
   ],

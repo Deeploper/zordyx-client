@@ -1,9 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 //! Zordyx Client — a Rust desktop shell for selecting an open Minecraft window
-//! and injecting the placeholder overlay agent into Minecraft: Java Edition.
+//! and injecting the Zordyx overlay agent into it.
 //!
-//! The injected overlay only draws a draggable placeholder GUI; it adds no
+//! The injected overlay only draws the Zordyx glass GUI; it adds no
 //! mods, cheats, or gameplay changes.
 
 mod injector;
@@ -19,7 +19,7 @@ use eframe::egui::{
     Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, TopBottomPanel, Ui,
     UiBuilder, ViewportBuilder, ViewportCommand,
 };
-use minecraft::{detect_minecraft_windows, Edition, MinecraftWindow};
+use minecraft::{detect_minecraft_windows, MinecraftWindow};
 
 const APP_NAME: &str = "Zordyx Client";
 const WINDOW_WIDTH: f32 = 1000.0;
@@ -320,7 +320,7 @@ impl ZordyxApp {
             let status = if self.attached {
                 "Overlay injected \u{2022} detach anytime"
             } else {
-                "Placeholder overlay ready"
+                "Overlay ready"
             };
             ui.label(
                 RichText::new(status)
@@ -596,7 +596,7 @@ impl ZordyxApp {
                 panel.add_space(10.0);
 
                 if action_button(&mut panel, true, ActionKind::Detach, "Detach", "") {
-                    self.inject_notice = Some(match injector::detach_placeholder(&window) {
+                    self.inject_notice = Some(match injector::detach_overlay(&window) {
                         Ok(message) => message,
                         Err(error) => format!("Detach failed: {error}"),
                     });
@@ -617,7 +617,7 @@ impl ZordyxApp {
                 }
             } else {
                 if action_button(&mut panel, true, ActionKind::Inject, "Inject", "") {
-                    self.inject_notice = Some(match injector::inject_placeholder(&window) {
+                    self.inject_notice = Some(match injector::inject_overlay(&window) {
                         Ok(message) => message,
                         Err(error) => format!("Injection failed: {error}"),
                     });
@@ -630,7 +630,7 @@ impl ZordyxApp {
                 } else {
                     panel.label(
                         RichText::new(
-                            "Inject loads the Placeholder overlay into Minecraft 1.21.11 running Fabric. Press Right Alt in-game to open it.",
+                            "Inject loads the Zordyx overlay into Minecraft 1.21.11 running Fabric. Press Right Alt in-game to open it.",
                         )
                         .font(FontId::proportional(12.0))
                         .color(colors::TEXT_DIM),
@@ -638,7 +638,7 @@ impl ZordyxApp {
                 }
             }
         } else {
-            target_placeholder(&mut panel);
+            target_empty(&mut panel);
             panel.add_space(14.0);
             let _ = action_button(
                 &mut panel,
@@ -813,7 +813,7 @@ fn paint_empty_state(painter: &Painter, rect: Rect) {
     painter.text(
         pos2(cx, cy + 73.0),
         Align2::CENTER_CENTER,
-        "Java and Bedrock windows appear here automatically.",
+        "Minecraft windows appear here automatically.",
         FontId::proportional(13.0),
         colors::TEXT_MUTED,
     );
@@ -920,7 +920,6 @@ fn window_card(ui: &mut Ui, window: &MinecraftWindow, selected: bool) -> Respons
     let meta = window.process_line();
     text_ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        edition_pill(ui, window.edition);
         ui.add(
             Label::new(
                 RichText::new(meta)
@@ -970,50 +969,6 @@ fn window_card(ui: &mut Ui, window: &MinecraftWindow, selected: bool) -> Respons
     } else {
         response
     }
-}
-
-fn edition_pill(ui: &mut Ui, edition: Edition) {
-    let (text, text_color, fill, border) = match edition {
-        Edition::Java => (
-            "JAVA",
-            colors::ACCENT_LIGHT,
-            colors::ACCENT_SOFT,
-            colors::ACCENT_BORDER,
-        ),
-        Edition::Bedrock => (
-            "BEDROCK",
-            colors::GREEN,
-            colors::GREEN_SOFT,
-            colors::GREEN_BORDER,
-        ),
-        Edition::Unknown => (
-            "UNKNOWN",
-            colors::TEXT_MUTED,
-            colors::PANEL_LIGHT,
-            colors::BORDER,
-        ),
-    };
-
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font_semibold(9.0), text_color);
-    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 17.0), Sense::hover());
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(4),
-        fill,
-        Stroke::new(1.0, border),
-        StrokeKind::Inside,
-    );
-    painter.galley(
-        pos2(
-            rect.center().x - galley.size().x / 2.0,
-            rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        text_color,
-    );
 }
 
 fn paint_cube_icon(painter: &Painter, center: Pos2, color: Color32) {
@@ -1095,10 +1050,10 @@ fn target_card(ui: &mut Ui, window: &MinecraftWindow) {
         .truncate(),
     );
 
-    let edition_line = format!("{}  \u{2022}  PID {}", window.edition.label(), window.pid);
+    let pid_line = format!("PID {}", window.pid);
     text_ui.add(
         Label::new(
-            RichText::new(edition_line)
+            RichText::new(pid_line)
                 .font(FontId::proportional(11.5))
                 .color(colors::TEXT_MUTED),
         )
@@ -1138,7 +1093,7 @@ fn target_card(ui: &mut Ui, window: &MinecraftWindow) {
     );
 }
 
-fn target_placeholder(ui: &mut Ui) {
+fn target_empty(ui: &mut Ui) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 108.0), Sense::hover());
     let painter = ui.painter().clone();
@@ -1213,7 +1168,7 @@ fn attached_banner(ui: &mut Ui, pid: u32) {
     painter.text(
         pos2(rect.left() + 32.0, rect.top() + 33.0),
         Align2::LEFT_CENTER,
-        format!("Placeholder overlay active \u{2022} PID {pid}"),
+        format!("Zordyx overlay active \u{2022} PID {pid}"),
         FontId::proportional(11.0),
         colors::TEXT_MUTED,
     );

@@ -6,30 +6,46 @@ import java.awt.Font
 import java.awt.GradientPaint
 import java.awt.Graphics2D
 import java.awt.RenderingHints
-import java.awt.Shape
 import java.awt.geom.Arc2D
 import java.awt.geom.Ellipse2D
 import java.awt.geom.Path2D
 import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
 import kotlin.math.roundToInt
 
+/** Hover and drag state passed from the overlay input code to the painter. */
+data class UiVisualState(
+    val hoverNav: String? = null,
+    val hoverModule: String? = null,
+    val hoverDetach: Boolean = false,
+    val hoverSetting: String? = null,
+    val activeSetting: String? = null
+)
+
 /**
- * Paints the whole overlay UI (logical 960 x 600 units) into an ARGB image
- * with Java2D. The image is uploaded once as a single RGBA texture and drawn
- * as one quad by [InternalOverlay], so text uses the system font rasterizer
- * instead of a hand-packed glyph atlas.
+ * Paints the whole glass overlay (logical 980 x 620 units, see [UiLayout])
+ * with Java2D into one ARGB image. [InternalOverlay] uploads it as a single
+ * texture and draws it as one quad.
+ *
+ * Layout, from the supplied reference images:
+ *  - left sidebar: key logo, player card (skin head, name, UID), Main / Other
+ *    navigation and the Detach button
+ *  - middle column: selected section title, search field and its module list
+ *  - right column: selected module title, keybind hint and its settings
  */
 class UiRenderer(
     private val session: Session,
     private val config: Config,
     private val skin: BufferedImage?,
-    private val capturing: Boolean,
-    private val detachHovered: Boolean
+    private val state: UiVisualState
 ) {
+    private val section = ModuleCatalog.section(config.section) ?: ModuleCatalog.sections.first()
+    private val module = ModuleCatalog.module(section.id, config.module) ?: section.modules.first()
+
     fun render(scale: Double): BufferedImage {
-        val w = (LOGICAL_W * scale).roundToInt().coerceAtLeast(1)
-        val h = (LOGICAL_H * scale).roundToInt().coerceAtLeast(1)
+        val w = (UiLayout.WIDTH * scale).roundToInt().coerceAtLeast(1)
+        val h = (UiLayout.HEIGHT * scale).roundToInt().coerceAtLeast(1)
         val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
         val g = img.createGraphics()
         try {
@@ -39,7 +55,7 @@ class UiRenderer(
             g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
             g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON)
-            g.scale(w / LOGICAL_W, h / LOGICAL_H)
+            g.scale(w / UiLayout.WIDTH.toDouble(), h / UiLayout.HEIGHT.toDouble())
             paintScene(g)
         } finally {
             g.dispose()
@@ -47,266 +63,364 @@ class UiRenderer(
         return img
     }
 
+    // ------------------------------------------------------------------
+    // Scene
+    // ------------------------------------------------------------------
+
     private fun paintScene(g: Graphics2D) {
-        // Soft layered shadow inside the transparent margin.
-        for (i in 6 downTo 1) {
-            val alpha = 6 + (6 - i) * 4
+        // Soft shadow under the glass shell.
+        for (i in 8 downTo 1) {
             roundRect(
                 g,
-                16.0 - i,
-                16.0 - i + 3.0,
-                928.0 + i * 2.0,
-                568.0 + i * 2.0,
-                28.0 + i,
-                Color(0, 0, 0, alpha)
+                UiLayout.shell.x - i, UiLayout.shell.y - i + 5.0,
+                UiLayout.shell.w + i * 2.0, UiLayout.shell.h + i * 2.0,
+                32.0 + i, Color(4, 10, 22, 7 + (8 - i) * 2), null
             )
         }
 
-        // Outer rounded shell.
-        roundRect(
-            g, 16.0, 16.0, 928.0, 568.0, 28.0,
-            Color(15, 15, 18, 252), Color(255, 255, 255, 24), 1f
+        val shellShape = RoundRectangle2D.Double(
+            UiLayout.shell.x.toDouble(), UiLayout.shell.y.toDouble(),
+            UiLayout.shell.w.toDouble(), UiLayout.shell.h.toDouble(), 64.0, 64.0
         )
+        g.paint = GradientPaint(
+            0f, UiLayout.shell.y, Color(128, 148, 180, 226),
+            0f, UiLayout.shell.bottom, Color(58, 72, 102, 238)
+        )
+        g.fill(shellShape)
 
-        // Three panels.
-        roundRect(g, 28.0, 28.0, 192.0, 544.0, 20.0, Color(24, 24, 28, 240), Color(255, 255, 255, 12), 1f)
-        roundRect(g, 232.0, 28.0, 312.0, 544.0, 20.0, Color(21, 21, 25, 238), Color(255, 255, 255, 12), 1f)
-        roundRect(g, 556.0, 28.0, 378.0, 544.0, 20.0, Color(21, 21, 25, 238), Color(255, 255, 255, 12), 1f)
+        // Frosted sheen and a cool glow, clipped inside the shell.
+        val oldClip = g.clip
+        g.clip(shellShape)
+        g.paint = GradientPaint(14f, 14f, Color(255, 255, 255, 54), 430f, 360f, Color(255, 255, 255, 0))
+        g.fill(shellShape)
+        g.paint = GradientPaint(952f, 606f, Color(56, 162, 250, 56), 560f, 320f, Color(56, 162, 250, 0))
+        g.fill(shellShape)
+        g.clip = oldClip
+
+        g.color = Color(255, 255, 255, 110)
+        g.stroke = BasicStroke(1.2f)
+        g.draw(shellShape)
+        g.color = Color(255, 255, 255, 34)
+        g.stroke = BasicStroke(1f)
+        g.draw(RoundRectangle2D.Double(15.5, 15.5, UiLayout.shell.w - 3.0, UiLayout.shell.h - 3.0, 61.0, 61.0))
+
+        glassPanel(g, UiLayout.sidebar, 22.0, Color(255, 255, 255, 34), Color(255, 255, 255, 16), Color(255, 255, 255, 52))
+        glassPanel(g, UiLayout.middle, 22.0, Color(255, 255, 255, 24), Color(255, 255, 255, 10), Color(255, 255, 255, 40))
+        glassPanel(g, UiLayout.detail, 22.0, Color(255, 255, 255, 30), Color(255, 255, 255, 12), Color(255, 255, 255, 46))
 
         paintSidebar(g)
-        paintModuleColumn(g)
-        paintDetailColumn(g)
+        paintMiddle(g)
+        paintDetail(g)
     }
+
+    private fun glassPanel(g: Graphics2D, r: RectF, radius: Double, top: Color, bottom: Color, border: Color) {
+        val shape = RoundRectangle2D.Double(
+            r.x.toDouble(), r.y.toDouble(), r.w.toDouble(), r.h.toDouble(), radius * 2.0, radius * 2.0
+        )
+        g.paint = GradientPaint(r.x, r.y, top, r.x, r.bottom, bottom)
+        g.fill(shape)
+        g.color = border
+        g.stroke = BasicStroke(1f)
+        g.draw(shape)
+    }
+
+    // ------------------------------------------------------------------
+    // Sidebar
+    // ------------------------------------------------------------------
 
     private fun paintSidebar(g: Graphics2D) {
-        drawAvatar(g, 70.0, 72.0, 27.0)
+        // Logo tile with the supplied blue key logo.
+        val logoRect = UiLayout.logo
+        val logoShape = RoundRectangle2D.Double(
+            logoRect.x.toDouble(), logoRect.y.toDouble(), logoRect.w.toDouble(), logoRect.h.toDouble(), 40.0, 40.0
+        )
+        g.paint = GradientPaint(logoRect.x, logoRect.y, Color(255, 255, 255, 64), logoRect.x, logoRect.bottom, Color(255, 255, 255, 20))
+        g.fill(logoShape)
+        g.color = Color(255, 255, 255, 86)
+        g.stroke = BasicStroke(1.2f)
+        g.draw(logoShape)
 
+        val logo = logoImage
+        if (logo != null) {
+            g.drawImage(logo, (logoRect.x + 12.0).toInt(), (logoRect.y + 11.0).toInt(), 52, 52, null)
+        } else {
+            fallbackKey(g, logoRect.x + 38.0, logoRect.y + 38.0)
+        }
+
+        drawText(g, "Zordyx", 130.0, 82.0, 17f, TEXT, bold = true)
+        drawText(g, "C L I E N T", 131.0, 99.0, 8f, Color(192, 230, 250, 235), bold = true)
+
+        // Player card.
+        val card = UiLayout.userCard
+        roundRect(g, card.x, card.y, card.w, card.h, 16.0, Color(255, 255, 255, 22), Color(255, 255, 255, 42), 1f)
+        drawAvatar(g, 72.0, 159.0, 17.0)
         val name = session.username.ifBlank { "Player" }
-        drawText(g, name, 108.0, 67.0, 15f, TEXT, bold = true, maxWidth = 100.0)
-        drawText(g, "UID  ${session.uid}", 108.0, 85.0, 10f, MUTED, maxWidth = 100.0)
+        drawText(g, name, 98.0, 156.0, 12.5f, TEXT, bold = true, maxWidth = 120.0)
+        drawText(g, "UID  ${session.uid.ifBlank { name }}", 98.0, 172.5, 9.2f, MUTED, maxWidth = 120.0)
 
-        drawLine(g, 44.0, 114.0, 204.0, 114.0, Color(255, 255, 255, 18))
+        // Main group.
+        drawGroupLabel(g, "Main", 206.0)
+        ModuleCatalog.mainNav.forEachIndexed { index, item ->
+            drawNavItem(g, UiLayout.mainNavRect(index), item, isNavSelected(item), state.hoverNav == item.key)
+        }
 
-        drawText(g, config.sectionName.uppercase(), 44.0, 138.0, 10f, DIM, bold = true)
+        // Other group.
+        drawGroupLabel(g, "Other", 462.0)
+        val otherRows = UiLayout.otherNav
+        ModuleCatalog.otherNav.forEachIndexed { slot, item ->
+            val rect = RectF(otherRows.x, otherRows.y + slot * 44f, otherRows.w, otherRows.h)
+            drawNavItem(g, rect, item, isNavSelected(item), state.hoverNav == item.key)
+        }
 
-        // The single section, selected.
+        // Detach button: unloads the overlay without closing Minecraft.
+        val detach = UiLayout.detach
+        val hover = state.hoverDetach
         roundRect(
-            g, 40.0, 150.0, 168.0, 40.0, 12.0,
-            Color(45, 40, 68, 238), Color(139, 124, 246, 90), 1f
-        )
-        g.color = ACCENT
-        g.fill(Ellipse2D.Double(54.0, 166.0, 7.0, 7.0))
-        drawText(g, config.sectionName, 70.0, 175.0, 12.5f, TEXT, bold = true, maxWidth = 104.0)
-        g.color = Color(255, 255, 255, 50)
-        g.fill(Ellipse2D.Double(188.0, 168.0, 4.0, 4.0))
-
-        // Bottom action: detach the overlay without closing Minecraft.
-        roundRect(
-            g, 40.0, 518.0, 168.0, 42.0, 12.0,
-            if (detachHovered) Color(74, 32, 40, 246) else Color(32, 32, 39, 235),
-            if (detachHovered) Color(248, 113, 113, 165) else Color(255, 255, 255, 14),
+            g, detach.x, detach.y, detach.w, detach.h, 13.0,
+            if (hover) Color(248, 113, 113, 88) else Color(255, 255, 255, 16),
+            if (hover) Color(254, 202, 202, 185) else Color(255, 255, 255, 38),
             1f
         )
-        val iconColor = if (detachHovered) Color(254, 202, 202) else Color(226, 132, 132)
-        g.color = iconColor
-        g.stroke = BasicStroke(1.6f)
-        g.draw(Arc2D.Double(53.0, 532.0, 14.0, 14.0, 55.0, 250.0, Arc2D.OPEN))
-        g.drawLine(60, 530, 60, 538)
+        val cy = detach.y + detach.h / 2.0
+        val powerX = detach.x + 68.0
+        val powerColor = if (hover) Color(254, 232, 232) else Color(244, 180, 180)
+        g.color = powerColor
+        g.stroke = BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.draw(Arc2D.Double(powerX - 6.0, cy - 6.0, 12.0, 12.0, 40.0, 280.0, Arc2D.OPEN))
+        g.drawLine(powerX.roundToInt(), (cy - 7.5).roundToInt(), powerX.roundToInt(), (cy - 1.0).roundToInt())
+        if (hover) {
+            drawText(g, "Detach", powerX + 17.0, cy + 4.2, 11.5f, Color(255, 240, 240), bold = true)
+        } else {
+            drawText(g, "Detach", powerX + 17.0, cy + 4.2, 11.5f, MUTED, bold = true)
+        }
+    }
+
+    private fun isNavSelected(item: NavItem): Boolean = config.section == item.sectionId
+
+    private fun drawGroupLabel(g: Graphics2D, label: String, baseline: Double) {
+        setFont(g, 9.5f, true)
+        val width = textWidth(g, label)
+        val centerX = 138.0
+        val lineY = (baseline - 3.2).roundToInt()
+        g.color = Color(255, 255, 255, 46)
+        g.stroke = BasicStroke(1f)
+        g.drawLine(56, lineY, (centerX - width / 2.0 - 9.0).roundToInt(), lineY)
+        g.drawLine((centerX + width / 2.0 + 9.0).roundToInt(), lineY, 220, lineY)
+        drawCentered(g, label, centerX, baseline - 3.2, 9.5f, DIM, bold = true)
+    }
+
+    private fun drawNavItem(g: Graphics2D, r: RectF, item: NavItem, selected: Boolean, hovered: Boolean) {
+        if (selected) {
+            roundRect(g, r.x, r.y, r.w, r.h, 13.0, Color(255, 255, 255, 44), Color(160, 216, 255, 165), 1.2f)
+        } else if (hovered) {
+            roundRect(g, r.x, r.y, r.w, r.h, 13.0, Color(255, 255, 255, 18), Color(255, 255, 255, 30), 1f)
+        }
+        val cy = r.y + r.h / 2.0
+        if (selected) {
+            g.color = Color(120, 216, 255)
+            g.fill(Ellipse2D.Double(r.x + 10.0, cy - 2.4, 4.8, 4.8))
+        }
+        drawIcon(g, item.icon, r.x + 32.0, cy, if (selected) TEXT else MUTED)
         drawText(
-            g, "Detach", 76.0, 537.0, 11.5f,
-            if (detachHovered) Color(254, 226, 226) else TEXT, bold = true
+            g, item.label, r.x + 50.0, cy + 4.2, 12.5f,
+            if (selected) TEXT else MUTED, bold = selected, maxWidth = r.w - 62.0
         )
-        drawText(g, "Keeps Minecraft running", 76.0, 550.0, 8.5f, MUTED)
-
-        drawText(g, config.moduleName, 44.0, 506.0, 10f, Color(255, 255, 255, 48))
     }
 
-    private fun paintModuleColumn(g: Graphics2D) {
-        // Search field.
-        roundRect(g, 244.0, 40.0, 288.0, 34.0, 12.0, FIELD, Color(255, 255, 255, 18), 1f)
-        drawText(g, "Search placeholder...", 262.0, 61.0, 11.5f, DIM)
-        drawSearchIcon(g, 514.0, 57.0)
+    // ------------------------------------------------------------------
+    // Middle column: section title, search field, module list
+    // ------------------------------------------------------------------
 
-        // Category header.
-        drawText(g, config.sectionName, 248.0, 103.0, 12.5f, TEXT, bold = true)
-        drawGearIcon(g, 521.0, 97.0)
-        drawLine(g, 244.0, 117.0, 532.0, 117.0, Color(255, 255, 255, 14))
+    private fun paintMiddle(g: Graphics2D) {
+        drawText(g, section.name, 280.0, 67.0, 18.5f, TEXT, bold = true, maxWidth = 104.0)
 
-        // The single module, selected.
-        roundRect(
-            g, 244.0, 128.0, 288.0, 54.0, 13.0,
-            Color(38, 36, 52, 245), Color(139, 124, 246, 110), 1f
-        )
-        roundRect(g, 244.0, 143.0, 3.5, 24.0, 2.0, ACCENT)
-        drawText(g, config.moduleName, 260.0, 152.0, 13.5f, TEXT, bold = true, maxWidth = 170.0)
-        drawText(g, "Placeholder", 260.0, 169.0, 10.5f, MUTED)
-        drawKeybindPill(g, 522.0, 144.0, config.keybind)
+        val search = UiLayout.search
+        roundRect(g, search.x, search.y, search.w, search.h, 11.0, FIELD_FILL, FIELD_BORDER, 1f)
+        drawText(g, "Search...", search.x + 13.0, search.y + 20.5, 10.5f, DIM, maxWidth = search.w - 44.0)
+        drawSearchIcon(g, search.right - 19.0, search.y + search.h / 2.0)
 
-        // Quiet footer placeholder.
-        drawText(g, "Placeholder", 256.0, 544.0, 10f, Color(255, 255, 255, 48))
+        g.color = Color(255, 255, 255, 36)
+        g.stroke = BasicStroke(1f)
+        g.drawLine(280, 92, 540, 92)
+
+        section.modules.forEachIndexed { index, item ->
+            drawModuleCard(g, UiLayout.moduleRect(index), item, item.id == module.id, state.hoverModule == item.id)
+        }
     }
 
-    private fun paintDetailColumn(g: Graphics2D) {
-        // Header.
-        drawText(g, config.moduleName, 572.0, 66.0, 20f, TEXT, bold = true, maxWidth = 348.0)
-        drawText(g, "Placeholder", 572.0, 86.0, 11.5f, MUTED)
-        drawLine(g, 572.0, 102.0, 922.0, 102.0, Color(255, 255, 255, 14))
+    private fun drawModuleCard(g: Graphics2D, r: RectF, item: Module, selected: Boolean, hovered: Boolean) {
+        val cy = r.y + r.h / 2.0
+        if (selected) {
+            val shape = RoundRectangle2D.Double(
+                r.x.toDouble(), r.y.toDouble(), r.w.toDouble(), r.h.toDouble(), 28.0, 28.0
+            )
+            g.paint = GradientPaint(r.x, r.y, Color(150, 200, 250, 86), r.right, r.bottom, Color(126, 116, 236, 70))
+            g.fill(shape)
+            g.color = Color(186, 226, 255, 175)
+            g.stroke = BasicStroke(1.3f)
+            g.draw(shape)
+        } else if (hovered) {
+            roundRect(g, r.x, r.y, r.w, r.h, 14.0, Color(255, 255, 255, 26), Color(255, 255, 255, 48), 1f)
+        } else {
+            roundRect(g, r.x, r.y, r.w, r.h, 14.0, Color(255, 255, 255, 13), Color(255, 255, 255, 25), 1f)
+        }
 
-        // Toggle row.
-        roundRect(g, 572.0, 122.0, 26.0, 26.0, 8.0, ACCENT_SOFT, Color(139, 124, 246, 80), 1f)
-        drawBolt(g, 585.0, 135.0, ACCENT)
-        drawText(g, "Placeholder", 608.0, 135.0, 12.5f, TEXT, bold = true)
-        drawText(g, "Placeholder", 608.0, 151.0, 10f, DIM)
-        drawToggle(g, 882.0, 128.0, config.placeholderToggle)
-
-        // Slider row.
-        drawText(g, "Placeholder", 572.0, 194.0, 12.5f, TEXT, bold = true)
-        drawRightText(g, "${config.placeholderSlider}%", 922.0, 194.0, 11f, MUTED, bold = true)
-        drawSlider(g, 572.0, 208.0, 350.0, config.placeholderSlider)
-
-        // Mode row (decorative placeholder value from config).
-        drawText(g, "Placeholder", 572.0, 252.0, 12.5f, TEXT, bold = true)
-        drawText(g, "Placeholder", 572.0, 268.0, 10f, DIM)
-        roundRect(g, 820.0, 244.0, 102.0, 26.0, 8.0, FIELD, Color(255, 255, 255, 18), 1f)
-        drawText(g, config.placeholderMode, 832.0, 261.0, 10.5f, MUTED, maxWidth = 70.0)
-        drawChevron(g, 908.0, 257.0, MUTED)
-
-        drawLine(g, 572.0, 292.0, 922.0, 292.0, Color(255, 255, 255, 14))
-
-        // Keybind row.
-        roundRect(g, 572.0, 310.0, 26.0, 26.0, 8.0, ACCENT_SOFT, Color(139, 124, 246, 70), 1f)
-        drawKeyIcon(g, 585.0, 323.0, ACCENT)
-        drawText(g, "Keybind", 608.0, 323.0, 12.5f, TEXT, bold = true)
-        drawText(g, "Open / close the overlay", 608.0, 339.0, 10f, DIM)
-
-        val label = if (capturing) "Press a key..." else config.keybind
         roundRect(
-            g, 806.0, 310.0, 116.0, 28.0, 9.0,
-            if (capturing) Color(52, 45, 86, 248) else FIELD,
-            if (capturing) Color(139, 124, 246, 185) else Color(255, 255, 255, 20),
+            g, r.x + 12.0, cy - 14.0, 28.0, 28.0, 9.0,
+            if (selected) Color(96, 205, 246, 82) else Color(255, 255, 255, 20),
+            if (selected) Color(180, 230, 255, 170) else Color(255, 255, 255, 30),
             1f
         )
-        drawCentered(
-            g, label, 864.0, 324.0, 10.5f,
-            if (capturing) Color(216, 208, 255) else MUTED,
-            bold = true
+        drawSparkle(g, r.x + 26.0, cy, 5.4, if (selected) Color(240, 250, 255) else MUTED)
+        drawText(
+            g, item.name, r.x + 50.0, cy + 4.6,
+            if (selected) 13.5f else 12.5f,
+            if (selected) TEXT else Color(230, 238, 248, 242),
+            bold = selected, maxWidth = r.w - 84.0
         )
-
-        drawLine(g, 572.0, 360.0, 922.0, 360.0, Color(255, 255, 255, 14))
-
-        // Decorative placeholder rows (all named Placeholder).
-        val rows = doubleArrayOf(382.0, 418.0, 454.0, 490.0)
-        for ((index, y) in rows.withIndex()) {
-            roundRect(g, 572.0, y, 22.0, 22.0, 7.0, Color(255, 255, 255, 14))
-            g.color = Color(255, 255, 255, 70)
-            g.fill(Ellipse2D.Double(580.0, y + 8.0, 6.0, 6.0))
-            drawText(g, "Placeholder", 604.0, y + 15.0, 11.5f, MUTED)
-            when (index) {
-                1 -> drawToggle(g, 880.0, y, false)
-                else -> drawRightText(g, "Placeholder", 922.0, y + 15.0, 10.5f, DIM)
-            }
-            if (index < rows.size - 1) {
-                drawLine(g, 572.0, y + 32.0, 922.0, y + 32.0, Color(255, 255, 255, 10))
-            }
+        if (selected) {
+            drawGear(g, r.right - 24.0, cy, 0.82, Color(224, 240, 255, 235))
+        } else {
+            drawDots(g, r.right - 24.0, cy, MUTED)
         }
     }
 
     // ------------------------------------------------------------------
-    // Drawing helpers
+    // Right column: module title and settings
     // ------------------------------------------------------------------
 
-    private fun roundRect(
-        g: Graphics2D,
-        x: Double,
-        y: Double,
-        w: Double,
-        h: Double,
-        radius: Double,
-        fill: Color?,
-        stroke: Color? = null,
-        strokeWidth: Float = 1f
-    ) {
-        if (w <= 0.0 || h <= 0.0) return
-        val shape = RoundRectangle2D.Double(x, y, w, h, radius * 2.0, radius * 2.0)
-        if (fill != null) {
-            g.color = fill
+    private fun paintDetail(g: Graphics2D) {
+        drawText(g, module.name, UiLayout.DETAIL_LEFT.toDouble(), 68.0, 20.5f, TEXT, bold = true, maxWidth = 224.0)
+
+        // Keybind hint chip.
+        setFont(g, 9.5f, true)
+        val keyLabel = config.keybind
+        val chipW = textWidth(g, keyLabel) + 30.0
+        val chipX = UiLayout.DETAIL_RIGHT - chipW
+        roundRect(g, chipX, 46.0, chipW, 22.0, 11.0, Color(255, 255, 255, 18), Color(255, 255, 255, 38), 1f)
+        g.color = Color(120, 216, 255)
+        g.fill(Ellipse2D.Double(chipX + 9.0, 55.0, 4.4, 4.4))
+        drawText(g, keyLabel, chipX + 18.0, 60.6, 9.5f, MUTED, bold = true)
+
+        g.color = Color(255, 255, 255, 36)
+        g.stroke = BasicStroke(1f)
+        g.drawLine(UiLayout.DETAIL_LEFT.toInt(), 88, UiLayout.DETAIL_RIGHT.toInt(), 88)
+
+        val rows = UiLayout.settingsRows(module)
+        rows.forEachIndexed { index, row ->
+            val setting = row.setting
+            val hovered = state.hoverSetting == setting.id
+            val active = state.activeSetting == setting.id
+            if (hovered || active) {
+                roundRect(g, row.rect.x, row.rect.y, row.rect.w, row.rect.h, 10.0, Color(255, 255, 255, 14), null)
+            }
+            when (setting) {
+                is Setting.Toggle -> drawToggleRow(g, row, setting, hovered)
+                is Setting.Dropdown -> drawDropdownRow(g, row, setting, hovered)
+                is Setting.Slider -> drawSliderRow(g, row, setting, hovered || active)
+                is Setting.Swatch -> drawSwatchRow(g, row, setting, hovered)
+            }
+            if (index < rows.lastIndex) {
+                g.color = Color(255, 255, 255, 20)
+                g.stroke = BasicStroke(1f)
+                val y = (row.rect.bottom + 2.0).roundToInt()
+                g.drawLine(UiLayout.DETAIL_LEFT.toInt(), y, UiLayout.DETAIL_RIGHT.toInt(), y)
+            }
+        }
+    }
+
+    private fun drawToggleRow(g: Graphics2D, row: SettingRow, setting: Setting.Toggle, hovered: Boolean) {
+        val y = row.rect.y
+        drawText(g, setting.label, UiLayout.DETAIL_LEFT.toDouble(), y + 24.0, 12.5f, TEXT, bold = true, maxWidth = 270.0)
+        drawToggle(g, UiLayout.toggleRect(row), config.bool(module, setting), hovered)
+    }
+
+    private fun drawDropdownRow(g: Graphics2D, row: SettingRow, setting: Setting.Dropdown, hovered: Boolean) {
+        val y = row.rect.y
+        drawText(g, setting.label, UiLayout.DETAIL_LEFT.toDouble(), y + 21.0, 13f, TEXT, bold = true, maxWidth = 132.0)
+        val box = UiLayout.dropdownRect(row)
+        roundRect(
+            g, box.x, box.y, box.w, box.h, 10.0, FIELD_FILL,
+            if (hovered) Color(170, 220, 255, 140) else FIELD_BORDER, 1f
+        )
+        val value = setting.options.getOrElse(config.optionIndex(module, setting)) { "" }
+        drawText(g, value, box.x + 12.0, box.y + 18.6, 11f, Color(234, 241, 250), maxWidth = box.w - 38.0)
+        drawChevron(g, box.right - 14.0, box.y + box.h / 2.0, MUTED)
+    }
+
+    private fun drawSliderRow(g: Graphics2D, row: SettingRow, setting: Setting.Slider, glow: Boolean) {
+        val y = row.rect.y
+        val value = config.number(module, setting)
+        drawText(g, setting.label, UiLayout.DETAIL_LEFT.toDouble(), y + 19.0, 12.5f, TEXT, bold = true, maxWidth = 220.0)
+        drawRightText(g, UiLayout.formatSlider(setting, value), UiLayout.DETAIL_RIGHT.toDouble(), y + 19.0, 11f, MUTED, bold = true)
+        val track = UiLayout.sliderTrack(row)
+        val fraction = UiLayout.sliderFraction(setting, value)
+        roundRect(g, track.x.toDouble(), track.y.toDouble(), track.w.toDouble(), track.h.toDouble(), track.h / 2.0, TRACK, null)
+        if (fraction > 0.001f) {
+            val shape = RoundRectangle2D.Double(
+                track.x.toDouble(), track.y.toDouble(),
+                (track.w * fraction).coerceAtLeast(track.h).toDouble(), track.h.toDouble(),
+                track.h.toDouble(), track.h.toDouble()
+            )
+            g.paint = GradientPaint(track.x, track.y, Color(186, 160, 255), track.right, track.y, Color(124, 104, 240))
             g.fill(shape)
         }
-        if (stroke != null) {
-            g.color = stroke
-            g.stroke = BasicStroke(strokeWidth)
-            g.draw(shape)
-        }
-    }
-
-    private fun drawLine(g: Graphics2D, x1: Double, y1: Double, x2: Double, y2: Double, color: Color) {
-        g.color = color
+        val kx = track.x + track.w * fraction
+        val ky = track.y + track.h / 2.0
+        g.color = Color(167, 139, 250, if (glow) 96 else 48)
+        g.fill(Ellipse2D.Double(kx - 11.0, ky - 11.0, 22.0, 22.0))
+        g.color = Color(10, 18, 34, 70)
+        g.fill(Ellipse2D.Double(kx - 6.4, ky - 5.6, 12.8, 12.8))
+        g.color = Color.WHITE
+        g.fill(Ellipse2D.Double(kx - 6.0, ky - 6.0, 12.0, 12.0))
+        g.color = Color(167, 139, 250, 210)
         g.stroke = BasicStroke(1f)
-        g.drawLine(x1.roundToInt(), y1.roundToInt(), x2.roundToInt(), y2.roundToInt())
+        g.draw(Ellipse2D.Double(kx - 6.0, ky - 6.0, 12.0, 12.0))
     }
 
-    private fun setFont(g: Graphics2D, size: Float, bold: Boolean) {
-        g.font = Font("Segoe UI", if (bold) Font.BOLD else Font.PLAIN, 12).deriveFont(size)
+    private fun drawSwatchRow(g: Graphics2D, row: SettingRow, setting: Setting.Swatch, hovered: Boolean) {
+        val y = row.rect.y
+        drawText(g, setting.label, UiLayout.DETAIL_LEFT.toDouble(), y + 26.0, 12.5f, TEXT, bold = true, maxWidth = 240.0)
+        drawPalette(g, UiLayout.DETAIL_RIGHT.toDouble() - 52.0, y + 22.0, if (hovered) TEXT else MUTED)
+        val index = config.swatchIndex(module, setting)
+        val rgb = ModuleCatalog.swatches.getOrElse(index) { 0x38BDF8 }
+        val col = Color((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+        val cx = UiLayout.DETAIL_RIGHT - 20.0
+        val cy = y + 22.0
+        g.color = Color(col.red, col.green, col.blue, if (hovered) 96 else 56)
+        g.fill(Ellipse2D.Double(cx - 14.0, cy - 14.0, 28.0, 28.0))
+        g.color = col
+        g.fill(Ellipse2D.Double(cx - 8.5, cy - 8.5, 17.0, 17.0))
+        g.color = Color(255, 255, 255, 190)
+        g.stroke = BasicStroke(1.4f)
+        g.draw(Ellipse2D.Double(cx - 8.5, cy - 8.5, 17.0, 17.0))
     }
 
-    private fun textWidth(g: Graphics2D, value: String): Double =
-        g.fontMetrics.getStringBounds(value, g).width
+    // ------------------------------------------------------------------
+    // Controls and icons
+    // ------------------------------------------------------------------
 
-    private fun fitText(g: Graphics2D, value: String, maxWidth: Double?): String {
-        if (maxWidth == null || textWidth(g, value) <= maxWidth) return value
-        var candidate = value
-        while (candidate.length > 1 && textWidth(g, "$candidate…") > maxWidth) {
-            candidate = candidate.dropLast(1)
+    private fun drawToggle(g: Graphics2D, r: RectF, on: Boolean, hovered: Boolean) {
+        val ky = r.y + r.h / 2.0
+        val kx = if (on) r.right - 10.0 else r.x + 10.0
+        if (on) {
+            g.color = Color(167, 139, 250, 70)
+            g.fill(Ellipse2D.Double(kx - 13.0, ky - 13.0, 26.0, 26.0))
         }
-        return "$candidate…"
-    }
-
-    private fun drawText(
-        g: Graphics2D,
-        value: String,
-        x: Double,
-        baseline: Double,
-        size: Float,
-        color: Color,
-        bold: Boolean = false,
-        maxWidth: Double? = null
-    ) {
-        setFont(g, size, bold)
-        g.color = color
-        val text = fitText(g, value, maxWidth)
-        g.drawString(text, x.toFloat(), baseline.toFloat())
-    }
-
-    private fun drawRightText(
-        g: Graphics2D,
-        value: String,
-        right: Double,
-        baseline: Double,
-        size: Float,
-        color: Color,
-        bold: Boolean = false
-    ) {
-        setFont(g, size, bold)
-        g.color = color
-        val width = textWidth(g, value)
-        g.drawString(value, (right - width).toFloat(), baseline.toFloat())
-    }
-
-    private fun drawCentered(
-        g: Graphics2D,
-        value: String,
-        centerX: Double,
-        centerY: Double,
-        size: Float,
-        color: Color,
-        bold: Boolean = false
-    ) {
-        setFont(g, size, bold)
-        g.color = color
-        val metrics = g.fontMetrics
-        val width = metrics.getStringBounds(value, g).width
-        val baseline = centerY + (metrics.ascent - metrics.descent) / 2.0
-        g.drawString(value, (centerX - width / 2.0).toFloat(), baseline.toFloat())
+        val track = RoundRectangle2D.Double(r.x.toDouble(), r.y.toDouble(), r.w.toDouble(), r.h.toDouble(), r.h.toDouble(), r.h.toDouble())
+        if (on) {
+            g.paint = GradientPaint(r.x, r.y, Color(183, 156, 255), r.right, r.bottom, Color(126, 104, 240))
+        } else {
+            g.paint = Color(14, 24, 42, 130)
+        }
+        g.fill(track)
+        g.color = if (on) Color(255, 255, 255, 80) else Color(255, 255, 255, if (hovered) 96 else 56)
+        g.stroke = BasicStroke(1f)
+        g.draw(track)
+        g.color = Color(10, 18, 34, 70)
+        g.fill(Ellipse2D.Double(kx - 7.0, ky - 6.2, 14.0, 14.0))
+        g.color = if (on) Color.WHITE else Color(236, 242, 250)
+        g.fill(Ellipse2D.Double(kx - 7.0, ky - 7.0, 14.0, 14.0))
     }
 
     private fun drawAvatar(g: Graphics2D, cx: Double, cy: Double, radius: Double) {
@@ -314,14 +428,12 @@ class UiRenderer(
         val oldClip = g.clip
         val oldPaint = g.paint
         val oldStroke = g.stroke
-
         g.clip = circle
         g.paint = GradientPaint(
-            (cx - radius).toFloat(), (cy - radius).toFloat(), Color(139, 124, 246),
-            (cx + radius).toFloat(), (cy + radius).toFloat(), Color(82, 62, 172)
+            (cx - radius).toFloat(), (cy - radius).toFloat(), Color(96, 205, 246),
+            (cx + radius).toFloat(), (cy + radius).toFloat(), Color(56, 116, 232)
         )
         g.fill(circle)
-
         val skinImage = skin
         if (skinImage != null && skinImage.width >= 64 && skinImage.height >= 32) {
             val x1 = (cx - radius).toInt()
@@ -334,122 +446,238 @@ class UiRenderer(
             }
         } else {
             val letter = session.username.firstOrNull()?.uppercaseChar()?.toString() ?: "P"
-            drawCentered(g, letter, cx, cy, 22f, Color.WHITE, bold = true)
+            drawCentered(g, letter, cx, cy, 15f, Color.WHITE, bold = true)
         }
-
         g.paint = oldPaint
         g.clip = oldClip
-        g.color = Color(139, 124, 246, 215)
-        g.stroke = BasicStroke(2f)
+        g.color = Color(255, 255, 255, 150)
+        g.stroke = BasicStroke(1.4f)
         g.draw(circle)
         g.stroke = oldStroke
     }
 
-    private fun drawToggle(g: Graphics2D, x: Double, y: Double, on: Boolean) {
-        val track = RoundRectangle2D.Double(x, y, 40.0, 22.0, 22.0, 22.0)
-        if (on) {
-            g.paint = GradientPaint(x.toFloat(), y.toFloat(), Color(158, 142, 255), (x + 40.0).toFloat(), y.toFloat(), Color(124, 104, 240))
-        } else {
-            g.paint = Color(56, 57, 68)
+    private fun drawIcon(g: Graphics2D, icon: SectionIcon, cx: Double, cy: Double, color: Color) {
+        when (icon) {
+            SectionIcon.COMBAT -> drawBolt(g, cx, cy, color)
+            SectionIcon.MOVEMENT -> {
+                g.color = color
+                g.stroke = BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                val first = Path2D.Double()
+                first.moveTo(cx - 6.5, cy - 5.0)
+                first.lineTo(cx - 1.5, cy)
+                first.lineTo(cx - 6.5, cy + 5.0)
+                g.draw(first)
+                val second = Path2D.Double()
+                second.moveTo(cx + 0.5, cy - 5.0)
+                second.lineTo(cx + 5.5, cy)
+                second.lineTo(cx + 0.5, cy + 5.0)
+                g.draw(second)
+            }
+            SectionIcon.RENDER -> {
+                g.color = color
+                g.stroke = BasicStroke(1.6f)
+                g.draw(Ellipse2D.Double(cx - 7.5, cy - 4.8, 15.0, 9.6))
+                g.fill(Ellipse2D.Double(cx - 2.6, cy - 2.6, 5.2, 5.2))
+            }
+            SectionIcon.PLAYER -> {
+                g.color = color
+                g.stroke = BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                g.draw(Ellipse2D.Double(cx - 3.4, cy - 7.2, 6.8, 6.8))
+                g.draw(Arc2D.Double(cx - 6.8, cy + 0.6, 13.6, 12.0, 0.0, 180.0, Arc2D.OPEN))
+            }
+            SectionIcon.UTIL -> {
+                g.color = color
+                g.stroke = BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                g.drawLine((cx - 7).roundToInt(), (cy - 4).roundToInt(), (cx + 7).roundToInt(), (cy - 4).roundToInt())
+                g.drawLine((cx - 7).roundToInt(), (cy + 4).roundToInt(), (cx + 7).roundToInt(), (cy + 4).roundToInt())
+                g.fill(Ellipse2D.Double(cx - 4.5, cy - 6.6, 5.2, 5.2))
+                g.fill(Ellipse2D.Double(cx + 2.4, cy + 1.4, 5.2, 5.2))
+            }
+            SectionIcon.OTHER -> {
+                g.color = color
+                g.stroke = BasicStroke(1.5f)
+                g.draw(RoundRectangle2D.Double(cx - 6.8, cy - 6.8, 13.6, 13.6, 8.0, 8.0))
+                g.fill(Ellipse2D.Double(cx - 4.2, cy - 4.2, 3.0, 3.0))
+                g.fill(Ellipse2D.Double(cx + 1.2, cy - 4.2, 3.0, 3.0))
+                g.fill(Ellipse2D.Double(cx - 4.2, cy + 1.2, 3.0, 3.0))
+                g.fill(Ellipse2D.Double(cx + 1.2, cy + 1.2, 3.0, 3.0))
+            }
         }
-        g.fill(track)
-        g.paint = Color(20, 20, 25)
-        g.stroke = BasicStroke(1f)
-        g.draw(track)
-        val knobX = if (on) x + 29.0 else x + 11.0
-        val knobY = y + 11.0
-        g.color = if (on) Color.WHITE else Color(178, 181, 194)
-        g.fill(Ellipse2D.Double(knobX - 7.0, knobY - 7.0, 14.0, 14.0))
     }
 
-    private fun drawSlider(g: Graphics2D, x: Double, y: Double, width: Double, value: Int) {
-        val pct = value.coerceIn(0, 100) / 100.0
-        roundRect(g, x, y, width, 5.0, 2.5, TRACK)
-        if (pct > 0.0) {
-            roundRect(g, x, y, (width * pct).coerceAtLeast(5.0), 5.0, 2.5, ACCENT)
-        }
-        val knobX = x + width * pct
-        val knobY = y + 2.5
-        g.color = Color(139, 124, 246, 70)
-        g.fill(Ellipse2D.Double(knobX - 9.5, knobY - 9.5, 19.0, 19.0))
-        g.color = ACCENT
-        g.fill(Ellipse2D.Double(knobX - 7.0, knobY - 7.0, 14.0, 14.0))
-        g.color = Color.WHITE
-        g.fill(Ellipse2D.Double(knobX - 2.5, knobY - 2.5, 5.0, 5.0))
+    private fun drawBolt(g: Graphics2D, cx: Double, cy: Double, color: Color) {
+        val p = Path2D.Double()
+        p.moveTo(cx + 1.6, cy - 7.0)
+        p.lineTo(cx - 4.2, cy + 0.8)
+        p.lineTo(cx - 0.2, cy + 0.8)
+        p.lineTo(cx - 1.8, cy + 7.0)
+        p.lineTo(cx + 4.2, cy - 1.2)
+        p.lineTo(cx + 0.2, cy - 1.2)
+        p.closePath()
+        g.color = color
+        g.fill(p)
     }
 
-    private fun drawKeybindPill(g: Graphics2D, right: Double, y: Double, label: String) {
-        setFont(g, 10f, true)
-        val labelWidth = textWidth(g, label)
-        val pillWidth = labelWidth + 20.0
-        val x = right - pillWidth
-        roundRect(g, x, y, pillWidth, 22.0, 11.0, Color(255, 255, 255, 18), Color(255, 255, 255, 24), 1f)
-        drawCentered(g, label, x + pillWidth / 2.0, y + 11.0, 10f, MUTED, bold = true)
+    private fun drawSparkle(g: Graphics2D, cx: Double, cy: Double, size: Double, color: Color) {
+        val p = Path2D.Double()
+        val s = size
+        p.moveTo(cx, cy - s)
+        p.quadTo(cx + s * 0.22, cy - s * 0.22, cx + s, cy)
+        p.quadTo(cx + s * 0.22, cy + s * 0.22, cx, cy + s)
+        p.quadTo(cx - s * 0.22, cy + s * 0.22, cx - s, cy)
+        p.quadTo(cx - s * 0.22, cy - s * 0.22, cx, cy - s)
+        p.closePath()
+        g.color = color
+        g.fill(p)
     }
 
-    private fun drawSearchIcon(g: Graphics2D, cx: Double, cy: Double) {
-        g.color = MUTED
-        g.stroke = BasicStroke(1.4f)
-        g.draw(Ellipse2D.Double(cx - 5.0, cy - 5.5, 9.0, 9.0))
-        g.drawLine((cx + 3.0).roundToInt(), (cy + 3.0).roundToInt(), (cx + 7.0).roundToInt(), (cy + 7.0).roundToInt())
-    }
-
-    private fun drawGearIcon(g: Graphics2D, cx: Double, cy: Double) {
-        g.color = MUTED
-        g.stroke = BasicStroke(1.4f)
-        g.draw(Ellipse2D.Double(cx - 6.0, cy - 6.0, 12.0, 12.0))
-        g.draw(Ellipse2D.Double(cx - 2.2, cy - 2.2, 4.4, 4.4))
+    private fun drawGear(g: Graphics2D, cx: Double, cy: Double, scale: Double, color: Color) {
+        g.color = color
+        g.stroke = BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        val outer = 6.0 * scale
+        g.draw(Ellipse2D.Double(cx - outer, cy - outer, outer * 2.0, outer * 2.0))
+        g.draw(Ellipse2D.Double(cx - 2.3, cy - 2.3, 4.6, 4.6))
         for (i in 0 until 8) {
             val angle = Math.PI * 2.0 * i / 8.0
             val dx = Math.cos(angle)
             val dy = Math.sin(angle)
             g.drawLine(
-                (cx + dx * 6.0).roundToInt(), (cy + dy * 6.0).roundToInt(),
-                (cx + dx * 8.2).roundToInt(), (cy + dy * 8.2).roundToInt()
+                (cx + dx * outer).roundToInt(), (cy + dy * outer).roundToInt(),
+                (cx + dx * (outer + 1.8)).roundToInt(), (cy + dy * (outer + 1.8)).roundToInt()
             )
         }
     }
 
-    private fun drawBolt(g: Graphics2D, cx: Double, cy: Double, color: Color) {
-        val path = Path2D.Double()
-        path.moveTo(cx + 2.0, cy - 7.0)
-        path.lineTo(cx - 4.0, cy + 1.0)
-        path.lineTo(cx + 0.5, cy + 1.0)
-        path.lineTo(cx - 2.0, cy + 7.0)
-        path.lineTo(cx + 4.0, cy - 1.5)
-        path.lineTo(cx - 0.5, cy - 1.5)
-        path.closePath()
+    private fun drawDots(g: Graphics2D, cx: Double, cy: Double, color: Color) {
         g.color = color
-        g.fill(path)
+        g.fill(Ellipse2D.Double(cx - 6.2, cy - 1.6, 3.2, 3.2))
+        g.fill(Ellipse2D.Double(cx - 1.6, cy - 1.6, 3.2, 3.2))
+        g.fill(Ellipse2D.Double(cx + 3.0, cy - 1.6, 3.2, 3.2))
     }
 
-    private fun drawKeyIcon(g: Graphics2D, cx: Double, cy: Double, color: Color) {
-        g.color = color
-        g.stroke = BasicStroke(1.4f)
-        g.draw(Ellipse2D.Double(cx - 7.0, cy - 5.5, 7.5, 7.5))
-        g.drawLine((cx + 0.5).roundToInt(), cy.roundToInt(), (cx + 7.0).roundToInt(), cy.roundToInt())
-        g.drawLine((cx + 5.0).roundToInt(), cy.roundToInt(), (cx + 5.0).roundToInt(), (cy + 3.0).roundToInt())
-        g.drawLine((cx + 2.0).roundToInt(), cy.roundToInt(), (cx + 2.0).roundToInt(), (cy + 2.5).roundToInt())
+    private fun drawSearchIcon(g: Graphics2D, cx: Double, cy: Double) {
+        g.color = MUTED
+        g.stroke = BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.draw(Ellipse2D.Double(cx - 4.6, cy - 4.6, 8.2, 8.2))
+        g.drawLine((cx + 2.4).roundToInt(), (cy + 2.4).roundToInt(), (cx + 5.4).roundToInt(), (cy + 5.4).roundToInt())
     }
 
     private fun drawChevron(g: Graphics2D, cx: Double, cy: Double, color: Color) {
         g.color = color
+        g.stroke = BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        val p = Path2D.Double()
+        p.moveTo(cx - 3.8, cy - 1.8)
+        p.lineTo(cx, cy + 2.0)
+        p.lineTo(cx + 3.8, cy - 1.8)
+        g.draw(p)
+    }
+
+    private fun drawPalette(g: Graphics2D, cx: Double, cy: Double, color: Color) {
+        g.color = color
         g.stroke = BasicStroke(1.4f)
-        g.drawLine((cx - 3.0).roundToInt(), (cy - 1.5).roundToInt(), cx.roundToInt(), (cy + 1.5).roundToInt())
-        g.drawLine(cx.roundToInt(), (cy + 1.5).roundToInt(), (cx + 3.0).roundToInt(), (cy - 1.5).roundToInt())
+        g.draw(Ellipse2D.Double(cx - 6.0, cy - 6.0, 12.0, 12.0))
+        g.fill(Ellipse2D.Double(cx - 3.6, cy - 3.2, 2.6, 2.6))
+        g.fill(Ellipse2D.Double(cx + 0.6, cy - 3.2, 2.6, 2.6))
+        g.fill(Ellipse2D.Double(cx - 1.6, cy + 0.6, 2.6, 2.6))
+    }
+
+    private fun fallbackKey(g: Graphics2D, cx: Double, cy: Double) {
+        g.color = Color(96, 205, 246)
+        g.stroke = BasicStroke(3.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.draw(Ellipse2D.Double(cx - 13.0, cy - 16.0, 16.0, 16.0))
+        g.drawLine((cx - 1.0).roundToInt(), (cy - 1.0).roundToInt(), (cx - 1.0).roundToInt(), (cy + 15.0).roundToInt())
+        g.drawLine((cx - 1.0).roundToInt(), (cy + 8.0).roundToInt(), (cx - 9.0).roundToInt(), (cy + 8.0).roundToInt())
+        g.drawLine((cx - 1.0).roundToInt(), (cy + 13.0).roundToInt(), (cx - 9.0).roundToInt(), (cy + 13.0).roundToInt())
+    }
+
+    // ------------------------------------------------------------------
+    // Drawing helpers
+    // ------------------------------------------------------------------
+
+    private fun roundRect(
+        g: Graphics2D, x: Number, y: Number, w: Number, h: Number, radius: Number,
+        fill: Color?, stroke: Color? = null, strokeWidth: Float = 1f
+    ) {
+        val xd = x.toDouble()
+        val yd = y.toDouble()
+        val wd = w.toDouble()
+        val hd = h.toDouble()
+        if (wd <= 0.0 || hd <= 0.0) return
+        val r = radius.toDouble() * 2.0
+        val shape = RoundRectangle2D.Double(xd, yd, wd, hd, r, r)
+        if (fill != null) {
+            g.color = fill
+            g.fill(shape)
+        }
+        if (stroke != null) {
+            g.color = stroke
+            g.stroke = BasicStroke(strokeWidth)
+            g.draw(shape)
+        }
+    }
+
+    private fun setFont(g: Graphics2D, size: Float, bold: Boolean) {
+        g.font = Font("Segoe UI", if (bold) Font.BOLD else Font.PLAIN, 12).deriveFont(size)
+    }
+
+    private fun textWidth(g: Graphics2D, value: String): Double =
+        g.fontMetrics.getStringBounds(value, g).width
+
+    private fun fitText(g: Graphics2D, value: String, maxWidth: Number?): String {
+        val limit = maxWidth?.toDouble() ?: return value
+        if (textWidth(g, value) <= limit) return value
+        var candidate = value
+        while (candidate.length > 1 && textWidth(g, "$candidate\u2026") > limit) {
+            candidate = candidate.dropLast(1)
+        }
+        return "$candidate\u2026"
+    }
+
+    private fun drawText(
+        g: Graphics2D, value: String, x: Number, baseline: Number, size: Float, color: Color,
+        bold: Boolean = false, maxWidth: Number? = null
+    ) {
+        setFont(g, size, bold)
+        g.color = color
+        g.drawString(fitText(g, value, maxWidth), x.toFloat(), baseline.toFloat())
+    }
+
+    private fun drawRightText(
+        g: Graphics2D, value: String, right: Number, baseline: Number, size: Float, color: Color,
+        bold: Boolean = false
+    ) {
+        setFont(g, size, bold)
+        g.color = color
+        val width = textWidth(g, value)
+        g.drawString(value, (right.toDouble() - width).toFloat(), baseline.toFloat())
+    }
+
+    private fun drawCentered(
+        g: Graphics2D, value: String, centerX: Number, centerY: Number, size: Float, color: Color,
+        bold: Boolean = false
+    ) {
+        setFont(g, size, bold)
+        g.color = color
+        val metrics = g.fontMetrics
+        val width = metrics.getStringBounds(value, g).width
+        val baseline = centerY.toDouble() + (metrics.ascent - metrics.descent) / 2.0
+        g.drawString(value, (centerX.toDouble() - width / 2.0).toFloat(), baseline.toFloat())
     }
 
     companion object {
-        const val LOGICAL_W = 960.0
-        const val LOGICAL_H = 600.0
+        private val logoImage: BufferedImage? by lazy {
+            try {
+                UiRenderer::class.java.getResourceAsStream("/logo.png")?.use { ImageIO.read(it) }
+            } catch (_: Throwable) {
+                null
+            }
+        }
 
-        // Palette
-        private val TEXT = Color(244, 245, 249)
-        private val MUTED = Color(160, 164, 178)
-        private val DIM = Color(112, 116, 132)
-        private val ACCENT = Color(139, 124, 246)
-        private val ACCENT_SOFT = Color(139, 124, 246, 42)
-        private val FIELD = Color(32, 32, 39)
-        private val TRACK = Color(52, 53, 64)
+        private val TEXT = Color(246, 249, 254, 255)
+        private val MUTED = Color(206, 216, 232, 236)
+        private val DIM = Color(170, 184, 206, 224)
+        private val FIELD_FILL = Color(16, 27, 46, 104)
+        private val FIELD_BORDER = Color(255, 255, 255, 46)
+        private val TRACK = Color(255, 255, 255, 58)
     }
 }

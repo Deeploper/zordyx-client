@@ -2,7 +2,7 @@
 //!
 //! A window is reported only when its visible top-level title looks like a
 //! Minecraft game window AND (when the process can be queried) the owning
-//! process is the Java runtime or the Bedrock `Minecraft.Windows.exe`.
+//! process is the Java runtime (`javaw.exe` / `java.exe`).
 //! Launcher, Dungeons and Legends windows are deliberately ignored.
 
 use std::ffi::OsString;
@@ -17,23 +17,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Edition {
-    Java,
-    Bedrock,
-    Unknown,
-}
-
-impl Edition {
-    pub fn label(self) -> &'static str {
-        match self {
-            Edition::Java => "Java Edition",
-            Edition::Bedrock => "Bedrock Edition",
-            Edition::Unknown => "Minecraft",
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct MinecraftWindow {
     /// Raw HWND value, used as the stable identity of a window.
@@ -45,7 +28,6 @@ pub struct MinecraftWindow {
     pub version: Option<String>,
     /// Executable file name, e.g. `javaw.exe`, when it could be queried.
     pub process: Option<String>,
-    pub edition: Edition,
 }
 
 impl MinecraftWindow {
@@ -153,18 +135,16 @@ fn inspect_window(hwnd: HWND) -> Option<MinecraftWindow> {
             title,
             version: classification.version,
             process,
-            edition: classification.edition,
         })
     }
 }
 
 struct Classification {
     version: Option<String>,
-    edition: Edition,
 }
 
 /// Decide whether a window title + process name belongs to a running
-/// Minecraft game window, and extract its version/edition.
+/// Minecraft game window, and extract its version.
 ///
 /// `process` is `None` when the process could not be queried (for example an
 /// elevated game); in that case the title alone is used, which is still
@@ -188,25 +168,15 @@ fn classify_window(title: &str, process: Option<&str>) -> Option<Classification>
 
     let process_lower = process.map(|p| p.to_ascii_lowercase());
     let is_java = matches!(process_lower.as_deref(), Some("javaw.exe" | "java.exe"));
-    let is_bedrock = matches!(process_lower.as_deref(), Some("minecraft.windows.exe"));
 
-    // If we know the process and it is not a Minecraft runtime, reject it
-    // (this filters out launchers, browsers and chat apps).
-    if process.is_some() && !is_java && !is_bedrock {
+    // If we know the process and it is not the Minecraft Java runtime, reject
+    // it (this filters out launchers, browsers and chat apps).
+    if process.is_some() && !is_java {
         return None;
     }
 
-    let edition = if is_bedrock {
-        Edition::Bedrock
-    } else if is_java {
-        Edition::Java
-    } else {
-        Edition::Unknown
-    };
-
     Some(Classification {
         version: extract_version(title),
-        edition,
     })
 }
 
@@ -417,22 +387,22 @@ mod tests {
     }
 
     #[test]
-    fn accepts_java_and_bedrock_windows() {
+    fn accepts_java_windows() {
         let java = classify_window("Minecraft 1.21.11 - Singleplayer", Some("javaw.exe")).unwrap();
         assert_eq!(java.version.as_deref(), Some("1.21.11"));
-        assert_eq!(java.edition, Edition::Java);
 
         let java_alt = classify_window("Minecraft* 1.26.2", Some("JAVA.EXE")).unwrap();
         assert_eq!(java_alt.version.as_deref(), Some("1.26.2"));
-        assert_eq!(java_alt.edition, Edition::Java);
-
-        let bedrock = classify_window("Minecraft", Some("Minecraft.Windows.exe")).unwrap();
-        assert_eq!(bedrock.version, None);
-        assert_eq!(bedrock.edition, Edition::Bedrock);
 
         let oneclient = classify_window("OneClient 1.21.11 - Singleplayer", Some("javaw.exe")).unwrap();
         assert_eq!(oneclient.version.as_deref(), Some("1.21.11"));
-        assert_eq!(oneclient.edition, Edition::Java);
+    }
+
+    #[test]
+    fn rejects_non_java_processes() {
+        assert!(classify_window("Minecraft", Some("Minecraft.Windows.exe")).is_none());
+        assert!(classify_window("Minecraft 1.21.11 - Singleplayer", Some("Minecraft.Windows.exe")).is_none());
+        assert!(classify_window("Minecraft 1.21.11 - Singleplayer", Some("explorer.exe")).is_none());
     }
 
     #[test]
@@ -453,7 +423,6 @@ mod tests {
     fn falls_back_to_strict_title_when_process_is_unavailable() {
         let window = classify_window("Minecraft 1.21.11 - Singleplayer", None).unwrap();
         assert_eq!(window.version.as_deref(), Some("1.21.11"));
-        assert_eq!(window.edition, Edition::Unknown);
         assert!(classify_window("Minecraft Wiki - Chrome", None).is_none());
     }
 

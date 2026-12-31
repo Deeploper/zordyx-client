@@ -1,14 +1,14 @@
-//! Injection pipeline for the placeholder overlay.
+//! Injection pipeline for the Zordyx overlay.
 //!
 //! The Rust executable embeds the Kotlin/Java agent jar and a tiny
 //! `jlink`-built attach runtime. On Inject it:
-//!   1. creates the placeholder config if it does not exist,
+//!   1. creates the overlay config if it does not exist,
 //!   2. resolves the active Minecraft account and downloads the player's skin,
 //!   3. unpacks the embedded agent/runtime,
 //!   4. asks the Attach API helper to load the agent into the selected
-//!      Minecraft Java process.
+//!      Minecraft process.
 //!
-//! The agent only renders a draggable placeholder GUI; it contains no mods or
+//! The agent only renders the Zordyx glass GUI; it contains no mods or
 //! gameplay changes.
 
 use std::fs;
@@ -16,7 +16,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::minecraft::{Edition, MinecraftWindow};
+use crate::minecraft::MinecraftWindow;
 use crate::profile;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -33,7 +33,7 @@ const AGENT_JAR: &[u8] = include_bytes!("../embedded/zordyx-agent.jar");
 /// Tiny Java runtime containing `java.base` + `jdk.attach`, built with jlink in CI.
 const RUNTIME_ZIP: &[u8] = include_bytes!("../embedded/attach-runtime.zip");
 
-const DEFAULT_CONFIG: &str = "{\n  \"keybind\": \"Right Alt\",\n  \"sectionName\": \"Placeholder\",\n  \"moduleName\": \"Placeholder\",\n  \"placeholderToggle\": true,\n  \"placeholderSlider\": 50,\n  \"placeholderMode\": \"Placeholder\",\n  \"overlayX\": null,\n  \"overlayY\": null\n}\n";
+const DEFAULT_CONFIG: &str = "{\n  \"keybind\": \"Right Alt\",\n  \"section\": \"combat\",\n  \"module\": \"aura\",\n  \"overlayX\": null,\n  \"overlayY\": null,\n  \"values\": {}\n}\n";
 
 struct AppDirs {
     data_dir: PathBuf,
@@ -90,12 +90,10 @@ pub fn is_attached(pid: u32) -> bool {
 }
 
 /// Ask the overlay loaded into `window` to unload itself. Minecraft keeps
-/// running; only the placeholder overlay window and its poll thread stop.
-pub fn detach_placeholder(window: &MinecraftWindow) -> Result<String, String> {
+/// running; only the overlay and its poll thread stop.
+pub fn detach_overlay(window: &MinecraftWindow) -> Result<String, String> {
     if !is_attached(window.pid) {
-        return Err(
-            "The Placeholder overlay is not currently injected into this window.".to_owned(),
-        );
+        return Err("The overlay is not currently injected into this window.".to_owned());
     }
 
     let dirs = AppDirs::resolve()?;
@@ -112,7 +110,7 @@ pub fn detach_placeholder(window: &MinecraftWindow) -> Result<String, String> {
         if !is_attached(window.pid) {
             let _ = fs::remove_file(&request);
             return Ok(format!(
-                "Detached the Placeholder overlay from PID {}. Minecraft keeps running.",
+                "Detached the overlay from PID {}. Minecraft keeps running.",
                 window.pid
             ));
         }
@@ -125,29 +123,23 @@ pub fn detach_placeholder(window: &MinecraftWindow) -> Result<String, String> {
     ))
 }
 
-/// Inject the placeholder overlay into a running Minecraft: Java Edition
-/// window. Returns a user-facing success message on success.
-pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
-    if window.edition != Edition::Java {
-        return Err(format!(
-            "Zordyx Placeholder targets Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) only. Select a javaw.exe / java.exe window for that version."
-        ));
-    }
-
+/// Inject the overlay into a running Minecraft window. Returns a user-facing
+/// success message on success.
+pub fn inject_overlay(window: &MinecraftWindow) -> Result<String, String> {
     // OneClient puts its own version in the window title, so the parsed
     // version can be the client version instead of the game version.
-    // Accept its Java window without the version check.
+    // Accept its window without the version check.
     if !window.is_oneclient() {
         match window.version.as_deref() {
             Some(version) if version == TARGET_MINECRAFT_VERSION => {}
             Some(version) => {
                 return Err(format!(
-                    "Zordyx Placeholder targets Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) only. The selected window is Minecraft {version}."
+                    "Zordyx Client targets Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) only. The selected window is Minecraft {version}."
                 ));
             }
             None => {
                 return Err(format!(
-                    "Could not read a Minecraft version from the window title. Zordyx Placeholder targets Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) only."
+                    "Could not read a Minecraft version from the window title. Zordyx Client targets Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) only."
                 ));
             }
         }
@@ -155,7 +147,7 @@ pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
 
     if is_attached(window.pid) {
         return Err(format!(
-            "The Placeholder overlay is already injected into this window (PID {}). Use Detach to unload it first.",
+            "The overlay is already injected into this window (PID {}). Use Detach to unload it first.",
             window.pid
         ));
     }
@@ -278,7 +270,7 @@ pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
             tail(detail, 320)
         };
         return Err(format!(
-            "Attach failed: {detail}. Make sure Minecraft: Java Edition is fully loaded and try again."
+            "Attach failed: {detail}. Make sure Minecraft is fully loaded and try again."
         ));
     }
 
@@ -300,7 +292,7 @@ pub fn inject_placeholder(window: &MinecraftWindow) -> Result<String, String> {
     }
 
     Ok(format!(
-        "Placeholder overlay injected into Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) \u{2022} PID {}. Press Right Alt while Minecraft is focused; Detach unloads it without closing the game.",
+        "Overlay injected into Minecraft {TARGET_MINECRAFT_VERSION} ({TARGET_LOADER}) \u{2022} PID {}. Press Right Alt while Minecraft is focused; Detach unloads it without closing the game.",
         window.pid
     ))
 }
