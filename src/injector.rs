@@ -318,8 +318,10 @@ fn ensure_config(path: &Path) -> Result<(), String> {
 }
 
 fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Ok(meta) = fs::metadata(path) {
-        if meta.len() == bytes.len() as u64 {
+    // Compare the full contents, not only the length: a rebuilt agent jar can
+    // have the same size as the previous one and still contain new code.
+    if let Ok(existing) = fs::read(path) {
+        if existing == bytes {
             return Ok(());
         }
     }
