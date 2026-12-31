@@ -68,6 +68,7 @@
 - SafeWalk
 - Xray
 - Auto Totem
+- Spear Lunge
 
 ### 🌐 Network
 - Backtrack
