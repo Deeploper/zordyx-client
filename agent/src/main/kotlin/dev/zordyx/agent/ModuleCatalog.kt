@@ -1,7 +1,10 @@
 package dev.zordyx.agent
 
 /** Icon drawn next to a sidebar navigation item. */
-enum class SectionIcon { COMBAT, MOVEMENT, RENDER, PLAYER, UTIL, OTHER }
+enum class SectionIcon {
+    COMBAT, VISUALS, UTILITY, NETWORK, DONUT, OTHER,
+    SETTINGS, THEMES, CONFIGS, FRIENDS, HUD
+}
 
 /** One configurable control in the right-hand module panel. */
 sealed class Setting(val id: String, val label: String) {
@@ -27,7 +30,7 @@ data class Module(val id: String, val name: String, val sectionId: String, val s
 
 data class Section(val id: String, val name: String, val icon: SectionIcon, val modules: List<Module>)
 
-/** Sidebar entry. Main entries open a section; Other entries can open a module directly. */
+/** Sidebar entry. Main entries open a section; General entries open a page directly. */
 data class NavItem(val label: String, val sectionId: String, val moduleId: String?, val icon: SectionIcon) {
     val key: String get() = "$sectionId:${moduleId ?: ""}"
 }
@@ -50,270 +53,696 @@ object ModuleCatalog {
 
     private fun swatch(id: String, label: String) = Setting.Swatch(id, label)
 
+    private fun m(id: String, name: String, sectionId: String, vararg settings: Setting) =
+        Module(id, name, sectionId, settings.toList())
+
     val sections: List<Section> = listOf(
+        // ------------------------------------------------------------------
+        // Combat
+        // ------------------------------------------------------------------
         Section(
             "combat", "Combat", SectionIcon.COMBAT, listOf(
-                Module(
-                    "aura", "Aura", "combat", listOf(
-                        dropdown("aimMode", "Aim Mode", listOf("Matrix", "Focus", "Legit", "Silent")),
-                        slider("attackRange", "Attack Range", 1f, 6f, 0.1f, 3.0f, " units", 1),
-                        slider("searchRange", "Search Range", 0.5f, 6f, 0.1f, 1.5f, " units", 1),
-                        dropdown("options", "Options", listOf("Don't Hit While Eating", "Default", "No Swing")),
-                        dropdown("targetSettings", "Target Settings", listOf("Players, Mobs, Animals", "Players", "Players, Mobs")),
-                        dropdown("moveFix", "Move Fix", listOf("Focus", "Legit", "Silent")),
-                        dropdown("sprintReset", "Sprint Reset", listOf("Legit", "Packet", "None")),
-                        toggle("onlyCrits", "Only Crits"),
-                        toggle("smartCrits", "Smart Crits")
-                    )
+                m(
+                    "aimassist", "Aim Assist", "combat",
+                    dropdown("mode", "Mode", listOf("Focus", "Legit", "Silent")),
+                    slider("range", "Range", 1f, 6f, 0.1f, 3.0f, " units", 1),
+                    slider("fov", "FOV", 30f, 360f, 5f, 90f, "\u00b0"),
+                    toggle("players", "Target Players", true),
+                    toggle("mobs", "Target Mobs"),
+                    toggle("onlyWeapon", "Only With Weapon")
                 ),
-                Module(
-                    "macetarget", "MaceTarget", "combat", listOf(
-                        dropdown("mode", "Mode", listOf("Smart", "Legit", "Packet")),
-                        slider("range", "Range", 1f, 6f, 0.1f, 3.5f, " units", 1),
-                        toggle("onlyFall", "Only While Falling", true),
-                        toggle("maceOnly", "Only Mace", true)
-                    )
+                m(
+                    "silentaim", "Silent Aim", "combat",
+                    dropdown("mode", "Mode", listOf("Silent", "Packet")),
+                    slider("range", "Range", 1f, 6f, 0.1f, 3.0f, " units", 1),
+                    slider("fov", "FOV", 30f, 180f, 5f, 90f, "\u00b0"),
+                    toggle("players", "Target Players", true),
+                    toggle("mobs", "Target Mobs")
                 ),
-                Module(
-                    "triggerbot", "TriggerBot", "combat", listOf(
-                        dropdown("mode", "Mode", listOf("Legit", "Packet", "Blatant")),
-                        slider("cps", "CPS", 1f, 20f, 1f, 8f, " cps"),
-                        slider("range", "Range", 1f, 6f, 0.1f, 3.5f, " units", 1),
-                        toggle("onlyCrits", "Only Crits"),
-                        toggle("whileEating", "Pause While Eating", true)
-                    )
+                m(
+                    "silentaura", "Silent Aura", "combat",
+                    dropdown("mode", "Mode", listOf("Silent", "Focus")),
+                    slider("range", "Range", 1f, 6f, 0.1f, 3.0f, " units", 1),
+                    slider("cps", "CPS", 1f, 20f, 1f, 8f, " cps"),
+                    toggle("players", "Target Players", true),
+                    toggle("onlyCrits", "Only Crits")
                 ),
-                Module(
-                    "bowspammer", "BowSpammer", "combat", listOf(
-                        slider("delay", "Delay", 0f, 10f, 1f, 2f, " ticks"),
-                        toggle("onlyCharge", "Only When Charged", true),
-                        dropdown("mode", "Mode", listOf("Normal", "Fast"))
-                    )
+                m(
+                    "killaura", "Kill Aura", "combat",
+                    dropdown("mode", "Mode", listOf("Legit", "Silent", "Packet")),
+                    slider("range", "Range", 1f, 6f, 0.1f, 3.0f, " units", 1),
+                    slider("cps", "CPS", 1f, 20f, 1f, 10f, " cps"),
+                    dropdown("targets", "Targets", listOf("Players", "Players, Mobs", "All")),
+                    toggle("rotate", "Rotate", true),
+                    toggle("onlyCrits", "Only Crits")
                 ),
-                Module(
-                    "autototem", "AutoTotem", "combat", listOf(
-                        dropdown("mode", "Mode", listOf("Smart", "Normal", "Legit")),
-                        slider("delay", "Delay", 0f, 10f, 1f, 0f, " ticks"),
-                        slider("health", "Health", 1f, 20f, 1f, 4f, " hp"),
-                        toggle("offhand", "Prefer Offhand", true)
-                    )
+                m(
+                    "triggerbot", "Triggerbot", "combat",
+                    dropdown("mode", "Mode", listOf("Legit", "Packet", "Blatant")),
+                    slider("cps", "CPS", 1f, 20f, 1f, 8f, " cps"),
+                    slider("range", "Range", 1f, 6f, 0.1f, 3.5f, " units", 1),
+                    toggle("onlyCrits", "Only Crits"),
+                    toggle("whileEating", "Pause While Eating", true)
                 ),
-                Module(
-                    "tapmouse", "TapMouse", "combat", listOf(
-                        dropdown("mode", "Mode", listOf("W-Tap", "S-Tap", "Both")),
-                        slider("delay", "Delay", 0f, 500f, 5f, 120f, " ms"),
-                        toggle("onlySprinting", "Only While Sprinting", true)
-                    )
+                m(
+                    "autoclicker", "Autoclicker", "combat",
+                    dropdown("mode", "Mode", listOf("Hold", "Toggle")),
+                    slider("cps", "CPS", 1f, 20f, 1f, 10f, " cps"),
+                    toggle("onlyBlocks", "Only On Blocks"),
+                    toggle("onlyWeapon", "Only With Weapon")
                 ),
-                Module(
-                    "autogapple", "AutoGapple", "combat", listOf(
-                        slider("health", "Health", 1f, 20f, 1f, 14f, " hp"),
-                        dropdown("mode", "Mode", listOf("Smart", "Instant")),
-                        slider("count", "Gapples", 1f, 64f, 1f, 8f),
-                        toggle("effects", "Skip If Has Effects", true)
-                    )
+                m(
+                    "blockhit", "Block Hit", "combat",
+                    dropdown("mode", "Mode", listOf("Manual", "Auto")),
+                    slider("chance", "Chance", 0f, 100f, 1f, 60f, "%"),
+                    slider("delay", "Delay", 0f, 500f, 5f, 100f, " ms"),
+                    toggle("onlySword", "Only With Sword", true)
                 ),
-                Module(
-                    "hitsound", "HitSound", "combat", listOf(
-                        slider("volume", "Volume", 0f, 100f, 1f, 60f, "%"),
-                        slider("pitch", "Pitch", 50f, 200f, 5f, 100f, "%"),
-                        dropdown("mode", "Mode", listOf("Crit", "Normal", "Both")),
-                        toggle("onlyCrits", "Only Crits", true)
-                    )
+                m(
+                    "hitflick", "Hit Flick", "combat",
+                    slider("chance", "Chance", 0f, 100f, 1f, 50f, "%"),
+                    slider("angle", "Angle", 10f, 180f, 5f, 90f, "\u00b0"),
+                    dropdown("mode", "Mode", listOf("Yaw", "Pitch", "Both")),
+                    toggle("onlyCrits", "Only On Crits")
+                ),
+                m(
+                    "hitselect", "Hit Select", "combat",
+                    dropdown("mode", "Mode", listOf("Smart", "Crit", "Low Health")),
+                    slider("chance", "Chance", 0f, 100f, 1f, 70f, "%"),
+                    toggle("onlyPlayers", "Only Players", true)
+                ),
+                m(
+                    "reach", "Reach", "combat",
+                    slider("range", "Range", 3f, 6f, 0.1f, 3.5f, " units", 1),
+                    dropdown("mode", "Mode", listOf("Legit", "Packet")),
+                    toggle("onlyPlayers", "Only Players", true),
+                    toggle("onlyWeapon", "Only With Weapon")
+                ),
+                m(
+                    "sprint", "Sprint", "combat",
+                    dropdown("mode", "Mode", listOf("Legit", "Packet")),
+                    toggle("keepSprint", "Keep Sprint", true),
+                    toggle("allDirections", "All Directions")
+                ),
+                m(
+                    "jumpreset", "Jump Reset", "combat",
+                    slider("chance", "Chance", 0f, 100f, 1f, 80f, "%"),
+                    toggle("onGround", "Only On Ground", true),
+                    dropdown("mode", "Mode", listOf("Legit", "Packet"))
+                ),
+                m(
+                    "wtap", "W Tap", "combat",
+                    slider("delay", "Delay", 0f, 500f, 5f, 120f, " ms"),
+                    toggle("onlySprinting", "Only While Sprinting", true),
+                    dropdown("mode", "Mode", listOf("Legit", "Packet"))
+                ),
+                m(
+                    "crystalaura", "Crystal Aura", "combat",
+                    dropdown("mode", "Mode", listOf("Normal", "Smart", "Hover")),
+                    slider("range", "Range", 1f, 8f, 0.5f, 4.5f, " units", 1),
+                    slider("placeDelay", "Place Delay", 0f, 10f, 1f, 1f, " ticks"),
+                    slider("breakDelay", "Break Delay", 0f, 10f, 1f, 0f, " ticks"),
+                    toggle("autoSwitch", "Auto Switch", true),
+                    toggle("rotate", "Rotate", true)
+                ),
+                m(
+                    "hitboxes", "Hitboxes", "combat",
+                    slider("size", "Size", 0.1f, 1.0f, 0.05f, 0.4f, "x", 2),
+                    swatch("color", "Color"),
+                    toggle("players", "Players", true),
+                    toggle("mobs", "Mobs"),
+                    toggle("onlyVisible", "Only Visible")
                 )
             )
         ),
+
+        // ------------------------------------------------------------------
+        // Visuals
+        // ------------------------------------------------------------------
         Section(
-            "movement", "Movement", SectionIcon.MOVEMENT, listOf(
-                Module(
-                    "sprint", "Sprint", "movement", listOf(
-                        dropdown("mode", "Mode", listOf("Legit", "Packet")),
-                        toggle("keepSprint", "Keep Sprint", true)
-                    )
+            "visuals", "Visuals", SectionIcon.VISUALS, listOf(
+                m(
+                    "antidebuff", "Anti Debuff", "visuals",
+                    toggle("badOmen", "Bad Omen"),
+                    toggle("darkness", "Darkness"),
+                    toggle("levitation", "Levitation"),
+                    toggle("blindness", "Blindness")
                 ),
-                Module(
-                    "jumpreset", "JumpReset", "movement", listOf(
-                        slider("chance", "Chance", 0f, 100f, 1f, 80f, "%"),
-                        toggle("onGround", "Only On Ground", true),
-                        dropdown("mode", "Mode", listOf("Legit", "Packet"))
-                    )
+                m(
+                    "arrows", "Arrows", "visuals",
+                    slider("scale", "Scale", 0.5f, 2f, 0.1f, 1f, "x", 1),
+                    swatch("color", "Color"),
+                    toggle("friends", "Show Friends", true),
+                    slider("range", "Range", 16f, 256f, 1f, 128f, " m")
                 ),
-                Module(
-                    "wtap", "W-Tap", "movement", listOf(
-                        slider("delay", "Delay", 0f, 500f, 5f, 120f, " ms"),
-                        toggle("onlySprinting", "Only While Sprinting", true),
-                        dropdown("mode", "Mode", listOf("Legit", "Packet"))
-                    )
+                m(
+                    "chams", "Chams", "visuals",
+                    dropdown("mode", "Mode", listOf("Flat", "Shaded", "Glow")),
+                    swatch("color", "Color"),
+                    toggle("players", "Players", true),
+                    toggle("mobs", "Mobs"),
+                    toggle("glow", "Glow")
                 ),
-                Module(
-                    "velocity", "Velocity", "movement", listOf(
-                        slider("horizontal", "Horizontal", 0f, 100f, 1f, 0f, "%"),
-                        slider("vertical", "Vertical", 0f, 100f, 1f, 0f, "%"),
-                        dropdown("mode", "Mode", listOf("Legit", "Packet", "Reverse")),
-                        toggle("onlyTarget", "Only When Hit", true)
-                    )
+                m(
+                    "esp", "ESP", "visuals",
+                    dropdown("mode", "Mode", listOf("2D Box", "3D Box", "Corner")),
+                    swatch("color", "Color"),
+                    toggle("friends", "Show Friends", true),
+                    slider("range", "Range", 16f, 256f, 1f, 128f, " m")
                 ),
-                Module(
-                    "scaffold", "Scaffold", "movement", listOf(
-                        dropdown("mode", "Mode", listOf("Normal", "Telly", "Legit")),
-                        toggle("rotate", "Rotate", true),
-                        toggle("tower", "Tower", true),
-                        slider("delay", "Delay", 0f, 10f, 1f, 2f, " ticks")
-                    )
+                m(
+                    "explosions", "Explosions", "visuals",
+                    slider("scale", "Scale", 0.5f, 2f, 0.1f, 1f, "x", 1),
+                    swatch("color", "Color"),
+                    toggle("fill", "Fill"),
+                    toggle("trails", "Trails")
+                ),
+                m(
+                    "fullbright", "Fullbright", "visuals",
+                    dropdown("mode", "Mode", listOf("Gamma", "Night Vision")),
+                    slider("level", "Level", 1f, 20f, 1f, 10f),
+                    toggle("caveOnly", "Only In Caves")
+                ),
+                m(
+                    "health", "Health", "visuals",
+                    swatch("color", "Color"),
+                    slider("scale", "Scale", 0.5f, 2f, 0.1f, 1f, "x", 1),
+                    toggle("bars", "Health Bars", true),
+                    toggle("numbers", "Numbers", true)
+                ),
+                m(
+                    "indicators", "Indicators", "visuals",
+                    dropdown("mode", "Mode", listOf("Dot", "Arrow", "Text")),
+                    swatch("color", "Color"),
+                    toggle("invisibles", "Invisibles"),
+                    slider("scale", "Scale", 0.5f, 1.5f, 0.1f, 1f, "x", 1)
+                ),
+                m(
+                    "itemesp", "Item ESP", "visuals",
+                    dropdown("mode", "Mode", listOf("Box", "Label", "Both")),
+                    swatch("color", "Color"),
+                    slider("range", "Range", 4f, 64f, 1f, 24f, " m"),
+                    toggle("count", "Stack Count", true)
+                ),
+                m(
+                    "nametags", "Name Tags", "visuals",
+                    slider("scale", "Scale", 0.5f, 2.0f, 0.1f, 1.0f, "x", 1),
+                    swatch("color", "Color"),
+                    toggle("background", "Background", true),
+                    toggle("health", "Show Health", true)
+                ),
+                m(
+                    "projectiles", "Projectiles", "visuals",
+                    swatch("color", "Color"),
+                    slider("range", "Range", 8f, 128f, 1f, 64f, " m"),
+                    toggle("onlyOwn", "Only Own"),
+                    toggle("trail", "Trail")
+                ),
+                m(
+                    "blockesp", "Block ESP", "visuals",
+                    dropdown("mode", "Mode", listOf("Box", "Outline", "Glow")),
+                    swatch("color", "Color"),
+                    slider("range", "Range", 4f, 64f, 1f, 24f, " m"),
+                    slider("opacity", "Opacity", 0f, 100f, 1f, 60f, "%")
+                ),
+                m(
+                    "spawnerfinder", "Spawner Finder", "visuals",
+                    slider("range", "Range", 8f, 256f, 1f, 96f, " m"),
+                    swatch("color", "Color"),
+                    toggle("labels", "Labels", true),
+                    toggle("tracers", "Tracers")
+                ),
+                m(
+                    "tracers", "Tracers", "visuals",
+                    dropdown("mode", "Mode", listOf("Line", "Arrow")),
+                    swatch("color", "Color"),
+                    toggle("friends", "Show Friends", true),
+                    slider("range", "Range", 16f, 256f, 1f, 128f, " m")
+                ),
+                m(
+                    "trajectories", "Trajectories", "visuals",
+                    swatch("color", "Color"),
+                    toggle("arrows", "Arrows", true),
+                    toggle("gunpowder", "Gunpowder"),
+                    slider("maxTime", "Max Time", 1f, 10f, 1f, 4f, " s")
+                ),
+                m(
+                    "swinganimation", "Swing Animation", "visuals",
+                    dropdown("mode", "Mode", listOf("Normal", "Slow", "Fast", "None")),
+                    slider("speed", "Speed", 0.5f, 2f, 0.1f, 1f, "x", 1),
+                    toggle("onlySword", "Only Swords")
+                ),
+                m(
+                    "handaura", "Hand Aura", "visuals",
+                    swatch("color", "Color"),
+                    slider("opacity", "Opacity", 0f, 100f, 1f, 60f, "%"),
+                    dropdown("mode", "Mode", listOf("Both", "Main Hand", "Off Hand")),
+                    toggle("onlyItems", "Only Items")
+                ),
+                m(
+                    "jumpeffects", "Jump Effects", "visuals",
+                    dropdown("style", "Style", listOf("Ring", "Spiral", "Circle")),
+                    slider("scale", "Scale", 0.5f, 2f, 0.1f, 1f, "x", 1),
+                    swatch("color", "Color"),
+                    toggle("onJump", "On Jump", true),
+                    toggle("onLand", "On Land", true)
+                ),
+                m(
+                    "breadcrumbs", "Breadcrumbs", "visuals",
+                    slider("life", "Lifetime", 1f, 20f, 1f, 5f, " s"),
+                    swatch("color", "Color"),
+                    slider("width", "Width", 1f, 6f, 1f, 2f)
+                ),
+                m(
+                    "spectresky", "Spectre Sky", "visuals",
+                    dropdown("mode", "Mode", listOf("Nebula", "Stars", "Dark")),
+                    swatch("color", "Color"),
+                    slider("brightness", "Brightness", 1f, 100f, 1f, 50f, "%"),
+                    toggle("twinkle", "Twinkle", true)
+                ),
+                m(
+                    "knife", "Knife", "visuals",
+                    dropdown("style", "Style", listOf("Default", "Karambit", "Butterfly")),
+                    swatch("color", "Color"),
+                    toggle("showOnUse", "Show On Use", true)
+                ),
+                m(
+                    "killeffect", "Kill Effect", "visuals",
+                    dropdown("style", "Style", listOf("Lightning", "Souls", "Explosion")),
+                    swatch("color", "Color"),
+                    slider("scale", "Scale", 0.5f, 2f, 0.1f, 1f, "x", 1),
+                    toggle("sound", "Play Sound", true)
+                ),
+                m(
+                    "ambience", "Ambience", "visuals",
+                    dropdown("preset", "Preset", listOf("Night", "Sunset", "Snow", "Rain")),
+                    slider("intensity", "Intensity", 1f, 100f, 1f, 50f, "%"),
+                    swatch("color", "Color"),
+                    toggle("fog", "Fog", true)
+                ),
+                m(
+                    "sourndings", "Sourndings", "visuals",
+                    slider("volume", "Volume", 0f, 100f, 1f, 70f, "%"),
+                    toggle("custom", "Custom Sounds", true),
+                    toggle("muteVanilla", "Mute Vanilla"),
+                    dropdown("pack", "Sound Pack", listOf("Default", "Crystal", "Orb"))
+                ),
+                m(
+                    "windows", "Windows", "visuals",
+                    dropdown("mode", "Mode", listOf("Clear", "Dark", "Blur")),
+                    slider("opacity", "Opacity", 0f, 100f, 1f, 70f, "%"),
+                    swatch("color", "Color"),
+                    toggle("rounded", "Rounded Corners", true)
                 )
             )
         ),
+
+        // ------------------------------------------------------------------
+        // Utility
+        // ------------------------------------------------------------------
         Section(
-            "render", "Render", SectionIcon.RENDER, listOf(
-                Module(
-                    "nametags", "NameTags", "render", listOf(
-                        slider("scale", "Scale", 0.5f, 2.0f, 0.1f, 1.0f, "x", 1),
-                        swatch("color", "Color"),
-                        toggle("background", "Background", true),
-                        toggle("health", "Show Health", true)
-                    )
+            "utility", "Utility", SectionIcon.UTILITY, listOf(
+                m(
+                    "automace", "Automace", "utility",
+                    dropdown("mode", "Mode", listOf("Smart", "Legit")),
+                    slider("range", "Range", 1f, 6f, 0.1f, 3f, " units", 1),
+                    toggle("onlyFall", "Only While Falling", true),
+                    slider("delay", "Delay", 0f, 10f, 1f, 1f, " ticks")
                 ),
-                Module(
-                    "esp", "ESP", "render", listOf(
-                        dropdown("mode", "Mode", listOf("2D Box", "3D Box", "Corner")),
-                        swatch("color", "Color"),
-                        toggle("friends", "Show Friends", true),
-                        slider("range", "Range", 16f, 256f, 1f, 128f, " m")
-                    )
+                m(
+                    "antifireball", "Anti Fireball", "utility",
+                    slider("range", "Range", 2f, 12f, 0.1f, 6f, " units", 1),
+                    dropdown("mode", "Mode", listOf("Hit", "Deflect", "Both")),
+                    toggle("rotate", "Rotate", true),
+                    toggle("onlyLooking", "Only When Looking", true)
                 ),
-                Module(
-                    "tracers", "Tracers", "render", listOf(
-                        dropdown("mode", "Mode", listOf("Line", "Arrow")),
-                        swatch("color", "Color"),
-                        toggle("friends", "Show Friends", true),
-                        slider("range", "Range", 16f, 256f, 1f, 128f, " m")
-                    )
+                m(
+                    "autoanchor", "Auto Anchor", "utility",
+                    dropdown("mode", "Mode", listOf("Smart", "Normal")),
+                    slider("range", "Range", 1f, 6f, 0.1f, 4f, " units", 1),
+                    slider("delay", "Delay", 0f, 10f, 1f, 1f, " ticks"),
+                    toggle("autoTotem", "While Holding Totem", true)
                 ),
-                Module(
-                    "hud", "HUD", "render", listOf(
-                        dropdown("elements", "Elements", listOf("All", "Minimal", "Custom")),
-                        toggle("watermark", "Watermark", true),
-                        toggle("arrayList", "Array List", true),
-                        swatch("color", "Accent Color")
-                    )
+                m(
+                    "autopearl", "Auto Pearl", "utility",
+                    slider("range", "Range", 1f, 8f, 0.1f, 3.5f, " units", 1),
+                    dropdown("mode", "Mode", listOf("Legit", "Packet")),
+                    toggle("onlyFall", "Only While Falling", true),
+                    toggle("predict", "Predict Movement", true)
                 ),
-                Module(
-                    "fullbright", "Fullbright", "render", listOf(
-                        dropdown("mode", "Mode", listOf("Gamma", "Night Vision")),
-                        slider("level", "Level", 1f, 20f, 1f, 10f),
-                        toggle("caveOnly", "Only In Caves")
-                    )
+                m(
+                    "clutch", "Clutch", "utility",
+                    dropdown("mode", "Mode", listOf("Normal", "Smart")),
+                    slider("range", "Range", 1f, 8f, 0.1f, 4f, " units", 1),
+                    toggle("onlyFall", "Only While Falling", true),
+                    toggle("autoSwitch", "Auto Switch", true)
+                ),
+                m(
+                    "hitswap", "Hit Swap", "utility",
+                    dropdown("mode", "Mode", listOf("Legit", "Packet")),
+                    slider("delay", "Delay", 0f, 500f, 5f, 100f, " ms"),
+                    toggle("onlySword", "Only Swords", true)
+                ),
+                m(
+                    "panic", "Panic", "utility",
+                    dropdown("mode", "Mode", listOf("Toggle Modules", "Close GUI")),
+                    toggle("sound", "Play Sound", true)
+                ),
+                m(
+                    "pearlcatch", "Pearl Catch", "utility",
+                    slider("range", "Range", 1f, 8f, 0.1f, 4f, " units", 1),
+                    dropdown("mode", "Mode", listOf("Legit", "Packet")),
+                    toggle("predict", "Predict Trajectory", true),
+                    toggle("autoThrow", "Auto Throw")
+                ),
+                m(
+                    "scaffold", "Scaffold", "utility",
+                    dropdown("mode", "Mode", listOf("Normal", "Telly", "Legit")),
+                    toggle("rotate", "Rotate", true),
+                    toggle("tower", "Tower", true),
+                    slider("delay", "Delay", 0f, 10f, 1f, 2f, " ticks")
+                ),
+                m(
+                    "shieldbreak", "Shield Break", "utility",
+                    dropdown("mode", "Mode", listOf("Normal", "Smart")),
+                    slider("delay", "Delay", 0f, 10f, 1f, 1f, " ticks"),
+                    toggle("onlyAxe", "Only With Axe", true),
+                    toggle("autoSwitch", "Auto Switch", true)
+                ),
+                m(
+                    "targetfilter", "Target Filter", "utility",
+                    toggle("players", "Players", true),
+                    toggle("mobs", "Mobs"),
+                    toggle("animals", "Animals"),
+                    toggle("invisible", "Invisible")
+                ),
+                m(
+                    "velocity", "Velocity", "utility",
+                    slider("horizontal", "Horizontal", 0f, 100f, 1f, 0f, "%"),
+                    slider("vertical", "Vertical", 0f, 100f, 1f, 0f, "%"),
+                    dropdown("mode", "Mode", listOf("Legit", "Packet", "Reverse")),
+                    toggle("onlyTarget", "Only When Hit", true)
+                ),
+                m(
+                    "windcharge", "Windcharge", "utility",
+                    slider("range", "Range", 2f, 12f, 0.1f, 6f, " units", 1),
+                    dropdown("mode", "Mode", listOf("Jump", "Strafe", "Both")),
+                    toggle("rotate", "Rotate", true),
+                    slider("delay", "Delay", 0f, 10f, 1f, 1f, " ticks")
+                ),
+                m(
+                    "antiafk", "Anti-AFK", "utility",
+                    dropdown("mode", "Mode", listOf("Jump", "Walk", "Circle")),
+                    slider("delay", "Delay", 1f, 10f, 1f, 3f, " s"),
+                    toggle("rotate", "Rotate", true)
+                ),
+                m(
+                    "autotool", "Auto Tool", "utility",
+                    dropdown("mode", "Mode", listOf("Smart", "Normal")),
+                    toggle("switchBack", "Switch Back", true),
+                    toggle("onlyMining", "Only While Mining", true)
+                ),
+                m(
+                    "blockin", "Block In", "utility",
+                    slider("range", "Range", 1f, 6f, 0.1f, 4f, " units", 1),
+                    dropdown("mode", "Mode", listOf("Smart", "Normal")),
+                    toggle("autoSwitch", "Auto Switch", true),
+                    toggle("onlyHole", "Only In Hole", true)
+                ),
+                m(
+                    "cheststeal", "Chest Steal", "utility",
+                    slider("delay", "Delay", 0f, 10f, 1f, 2f, " ticks"),
+                    toggle("smart", "Smart Filter", true),
+                    toggle("autoClose", "Close When Full")
+                ),
+                m(
+                    "fastplace", "Fast Place", "utility",
+                    slider("delay", "Delay", 0f, 10f, 1f, 1f, " ticks"),
+                    toggle("onlyBlocks", "Only Blocks")
+                ),
+                m(
+                    "freecam", "Freecam", "utility",
+                    dropdown("mode", "Mode", listOf("Hold", "Toggle")),
+                    slider("sensitivity", "Sensitivity", 0.5f, 3.0f, 0.1f, 1.0f, "x", 1)
+                ),
+                m(
+                    "mlg", "MLG", "utility",
+                    dropdown("mode", "Mode", listOf("Water", "Cobweb", "Block")),
+                    slider("range", "Range", 1f, 8f, 0.1f, 4f, " units", 1),
+                    toggle("autoSwitch", "Auto Switch", true),
+                    toggle("onlyFall", "Only While Falling", true)
+                ),
+                m(
+                    "parkour", "Parkour", "utility",
+                    dropdown("mode", "Mode", listOf("Jump", "Auto")),
+                    toggle("whileSneaking", "While Sneaking"),
+                    toggle("onlyEdges", "Only On Edges", true),
+                    slider("delay", "Delay", 0f, 10f, 1f, 1f, " ticks")
+                ),
+                m(
+                    "safewalk", "SafeWalk", "utility",
+                    dropdown("mode", "Mode", listOf("Legit", "Packet")),
+                    toggle("onlyEdges", "Only On Edges", true),
+                    slider("range", "Range", 0f, 2f, 0.1f, 1f, "x", 1)
+                ),
+                m(
+                    "xray", "Xray", "utility",
+                    dropdown("mode", "Mode", listOf("Ores", "Caves", "Custom")),
+                    slider("opacity", "Opacity", 0f, 100f, 1f, 60f, "%"),
+                    toggle("lapis", "Show Lapis")
+                ),
+                m(
+                    "autototem", "Auto Totem", "utility",
+                    dropdown("mode", "Mode", listOf("Smart", "Normal", "Legit")),
+                    slider("delay", "Delay", 0f, 10f, 1f, 0f, " ticks"),
+                    slider("health", "Health", 1f, 20f, 1f, 4f, " hp"),
+                    toggle("offhand", "Prefer Offhand", true)
+                ),
+                m(
+                    "spearlunge", "Spear Lunge", "utility",
+                    dropdown("mode", "Mode", listOf("Legit", "Packet")),
+                    slider("range", "Range", 1f, 6f, 0.1f, 3f, " units", 1),
+                    slider("delay", "Delay", 0f, 10f, 1f, 1f, " ticks"),
+                    toggle("onlySprinting", "Only While Sprinting")
+                ),
+                m(
+                    "turn", "Turn", "utility",
+                    dropdown("mode", "Mode", listOf("Angle", "Target")),
+                    slider("angle", "Angle", 0f, 180f, 5f, 90f, "\u00b0"),
+                    slider("speed", "Speed", 1f, 20f, 1f, 10f),
+                    toggle("smooth", "Smooth Rotation", true)
                 )
             )
         ),
+
+        // ------------------------------------------------------------------
+        // Network
+        // ------------------------------------------------------------------
         Section(
-            "player", "Player", SectionIcon.PLAYER, listOf(
-                Module(
-                    "autotool", "AutoTool", "player", listOf(
-                        dropdown("mode", "Mode", listOf("Smart", "Normal")),
-                        toggle("switchBack", "Switch Back", true),
-                        toggle("onlyMining", "Only While Mining", true)
-                    )
+            "network", "Network", SectionIcon.NETWORK, listOf(
+                m(
+                    "backtrack", "Backtrack", "network",
+                    slider("delay", "Delay", 50f, 500f, 10f, 150f, " ms"),
+                    dropdown("mode", "Mode", listOf("Legit", "Packet")),
+                    toggle("onlyTarget", "Only When Hit", true),
+                    toggle("players", "Players", true)
                 ),
-                Module(
-                    "cheststeal", "ChestSteal", "player", listOf(
-                        slider("delay", "Delay", 0f, 10f, 1f, 2f, " ticks"),
-                        toggle("smart", "Smart Filter", true),
-                        toggle("autoClose", "Close When Full")
-                    )
+                m(
+                    "blink", "Blink", "network",
+                    dropdown("mode", "Mode", listOf("Normal", "Pulse")),
+                    slider("delay", "Delay", 0f, 1000f, 10f, 200f, " ms"),
+                    toggle("onlyMovement", "Only While Moving", true)
                 ),
-                Module(
-                    "fastplace", "FastPlace", "player", listOf(
-                        slider("delay", "Delay", 0f, 10f, 1f, 1f, " ticks"),
-                        toggle("onlyBlocks", "Only Blocks")
-                    )
+                m(
+                    "fakelag", "Fakelag", "network",
+                    dropdown("mode", "Mode", listOf("Normal", "Dynamic", "Pulse")),
+                    slider("delay", "Delay", 50f, 500f, 10f, 120f, " ms"),
+                    toggle("onlyMovement", "Only While Moving", true),
+                    toggle("onlyCombat", "Only In Combat")
                 ),
-                Module(
-                    "autopearl", "AutoPearl", "player", listOf(
-                        slider("range", "Range", 1f, 8f, 0.1f, 3.5f, " units", 1),
-                        dropdown("mode", "Mode", listOf("Legit", "Packet")),
-                        toggle("onlyFall", "Only While Falling", true)
-                    )
-                ),
-                Module(
-                    "antiafk", "AntiAFK", "player", listOf(
-                        dropdown("mode", "Mode", listOf("Jump", "Walk", "Circle")),
-                        slider("delay", "Delay", 1f, 10f, 1f, 3f, " s"),
-                        toggle("rotate", "Rotate", true)
-                    )
+                m(
+                    "knockbackdelay", "Knockback Delay", "network",
+                    slider("delay", "Delay", 0f, 500f, 10f, 100f, " ms"),
+                    dropdown("mode", "Mode", listOf("Legit", "Packet")),
+                    toggle("onlyPlayers", "Only Players", true)
                 )
             )
         ),
+
+        // ------------------------------------------------------------------
+        // Donut SMP
+        // ------------------------------------------------------------------
         Section(
-            "util", "Util", SectionIcon.UTIL, listOf(
-                Module(
-                    "panic", "Panic", "util", listOf(
-                        dropdown("mode", "Mode", listOf("Toggle Modules", "Close GUI")),
-                        toggle("sound", "Play Sound", true)
-                    )
+            "donutsmp", "Donut SMP", SectionIcon.DONUT, listOf(
+                m(
+                    "lightdetector", "Light Detector", "donutsmp",
+                    toggle("sound", "Play Sound", true),
+                    toggle("chat", "Chat Alert", true),
+                    swatch("color", "Color"),
+                    slider("range", "Range", 8f, 128f, 1f, 48f, " m")
                 ),
-                Module(
-                    "freelook", "Freelook", "util", listOf(
-                        dropdown("mode", "Mode", listOf("Hold", "Toggle")),
-                        slider("sensitivity", "Sensitivity", 0.5f, 3.0f, 0.1f, 1.0f, "x", 1)
-                    )
+                m(
+                    "sounddetector", "Sound Detector", "donutsmp",
+                    slider("range", "Range", 8f, 128f, 1f, 48f, " m"),
+                    dropdown("mode", "Mode", listOf("All", "Players", "Mobs")),
+                    toggle("labels", "Show Labels", true),
+                    slider("volume", "Alert Volume", 0f, 100f, 1f, 60f, "%")
                 ),
-                Module(
-                    "xray", "Xray", "util", listOf(
-                        dropdown("mode", "Mode", listOf("Ores", "Caves", "Custom")),
-                        slider("opacity", "Opacity", 0f, 100f, 1f, 60f, "%"),
-                        toggle("lapis", "Show Lapis")
-                    )
+                m(
+                    "playerbypass", "Player Bypass", "donutsmp",
+                    dropdown("mode", "Mode", listOf("Smart", "Normal")),
+                    toggle("onlyStaff", "Only Staff", true),
+                    toggle("notify", "Notify", true),
+                    slider("range", "Range", 8f, 128f, 1f, 64f, " m")
                 ),
-                Module(
-                    "targetfilter", "Target Filter", "util", listOf(
-                        toggle("players", "Players", true),
-                        toggle("mobs", "Mobs"),
-                        toggle("animals", "Animals"),
-                        toggle("invisible", "Invisible")
-                    )
+                m(
+                    "primechunk", "Prime Chunk", "donutsmp",
+                    dropdown("mode", "Mode", listOf("Highlight", "Label", "Both")),
+                    swatch("color", "Color"),
+                    toggle("sound", "Sound Alert", true),
+                    toggle("chat", "Chat Alert", true)
+                ),
+                m(
+                    "basefinder", "Basefinder", "donutsmp",
+                    slider("range", "Range", 64f, 2048f, 16f, 512f, " m"),
+                    dropdown("mode", "Mode", listOf("Grid", "Scanner")),
+                    toggle("labels", "Labels", true),
+                    toggle("notify", "Notify", true)
+                ),
+                m(
+                    "ancientdebris", "Ancient Debris Finder", "donutsmp",
+                    slider("range", "Range", 8f, 256f, 1f, 96f, " m"),
+                    swatch("color", "Color"),
+                    toggle("tracers", "Tracers", true),
+                    toggle("labels", "Labels", true)
                 )
             )
         ),
+
+        // ------------------------------------------------------------------
+        // Other
+        // ------------------------------------------------------------------
         Section(
             "other", "Other", SectionIcon.OTHER, listOf(
-                Module(
-                    "autobuy", "AutoBuy", "other", listOf(
-                        dropdown("shop", "Shop", listOf("DonutSMP", "Hypixel", "Custom")),
-                        dropdown("mode", "Mode", listOf("Normal", "Fast")),
-                        toggle("autoOpen", "Auto Open", true),
-                        slider("delay", "Delay", 0f, 10f, 1f, 2f, " ticks")
-                    )
+                m(
+                    "fpsoptimizer", "FPS Optimizer", "other",
+                    toggle("particles", "Reduce Particles", true),
+                    toggle("fog", "Disable Fog", true),
+                    toggle("clouds", "Disable Clouds"),
+                    slider("limit", "FPS Limit", 30f, 240f, 10f, 120f, " fps")
                 ),
-                Module(
-                    "configs", "Configs", "other", listOf(
-                        dropdown("profile", "Profile", listOf("Default", "PvP", "Vanilla")),
-                        toggle("saveOnClose", "Save On Close", true),
-                        toggle("loadOnJoin", "Load On Join", true)
-                    )
+                m(
+                    "noclickdelay", "No Click Delay", "other",
+                    toggle("attacking", "Remove Attack Delay", true),
+                    toggle("using", "Remove Use Delay", true)
                 ),
-                Module(
-                    "themes", "Themes", "other", listOf(
-                        dropdown("theme", "Theme", listOf("Glass Blue", "Glass Dark", "Midnight")),
-                        swatch("accent", "Accent Color"),
-                        slider("opacity", "Glass Opacity", 50f, 100f, 1f, 90f, "%")
-                    )
+                m(
+                    "freelook", "Freelook", "other",
+                    dropdown("mode", "Mode", listOf("Hold", "Toggle")),
+                    slider("sensitivity", "Sensitivity", 0.5f, 3.0f, 0.1f, 1.0f, "x", 1)
+                ),
+                m(
+                    "steamingmode", "Steaming mode", "other",
+                    dropdown("mode", "Mode", listOf("Normal", "Fast", "Privacy")),
+                    toggle("hideChat", "Hide Chat"),
+                    toggle("hidePlayers", "Hide Players"),
+                    toggle("hideHud", "Hide HUD")
+                )
+            )
+        ),
+
+        // ------------------------------------------------------------------
+        // General pages (opened from the General sidebar group)
+        // ------------------------------------------------------------------
+        Section(
+            "general", "General", SectionIcon.SETTINGS, listOf(
+                m(
+                    "settings", "Settings", "general",
+                    dropdown("keybind", "Open Keybind", listOf("Right Alt", "Right Shift", "Insert", "F6")),
+                    toggle("glass", "Glass Background", true),
+                    slider("scale", "UI Scale", 0.5f, 1.5f, 0.05f, 1f, "x", 2),
+                    toggle("animations", "Animations", true),
+                    slider("corner", "Corner Radius", 4f, 24f, 1f, 12f)
+                ),
+                m(
+                    "themes", "Themes", "general",
+                    dropdown("theme", "Theme", listOf("Glass Blue", "Glass Dark", "Midnight")),
+                    swatch("accent", "Accent Color"),
+                    slider("opacity", "Glass Opacity", 50f, 100f, 1f, 90f, "%")
+                ),
+                m(
+                    "configs", "Configs", "general",
+                    dropdown("profile", "Profile", listOf("Default", "PvP", "Vanilla")),
+                    toggle("saveOnClose", "Save On Close", true),
+                    toggle("loadOnJoin", "Load On Join", true),
+                    toggle("autoSave", "Auto Save", true)
+                ),
+                m(
+                    "friends", "Friends", "general",
+                    toggle("showFriends", "Show Friends", true),
+                    toggle("friendEsp", "Friend ESP", true),
+                    toggle("friendTracers", "Friend Tracers"),
+                    swatch("color", "Friend Color"),
+                    dropdown("sort", "Sort By", listOf("Name", "Online", "Added"))
+                )
+            )
+        ),
+
+        // ------------------------------------------------------------------
+        // HUD pages
+        // ------------------------------------------------------------------
+        Section(
+            "hud", "HUD", SectionIcon.HUD, listOf(
+                m(
+                    "regionmap", "Donut SMP Region Map", "hud",
+                    dropdown("position", "Position", listOf("Top Left", "Top Right", "Bottom Left", "Bottom Right")),
+                    toggle("labels", "Region Labels", true),
+                    slider("scale", "Scale", 0.5f, 1.5f, 0.1f, 1f, "x", 1),
+                    toggle("grid", "Show Grid")
+                ),
+                m(
+                    "arraylist", "Array List", "hud",
+                    dropdown("position", "Position", listOf("Top Right", "Top Left", "Bottom Left", "Bottom Right")),
+                    toggle("showIcons", "Show Icons", true),
+                    swatch("color", "Color"),
+                    slider("opacity", "Opacity", 0f, 100f, 1f, 90f, "%")
+                ),
+                m(
+                    "logo", "Logo", "hud",
+                    dropdown("position", "Position", listOf("Top Left", "Top Right", "Bottom Left", "Bottom Right")),
+                    slider("size", "Size", 16f, 64f, 1f, 32f, " px"),
+                    toggle("showText", "Show Watermark", true),
+                    slider("opacity", "Opacity", 0f, 100f, 1f, 90f, "%")
+                ),
+                m(
+                    "customtext", "Custom Text", "hud",
+                    dropdown("position", "Position", listOf("Top Left", "Top Center", "Top Right", "Bottom Left", "Bottom Center", "Bottom Right")),
+                    slider("scale", "Scale", 0.5f, 2f, 0.1f, 1f, "x", 1),
+                    swatch("color", "Color"),
+                    toggle("shadow", "Text Shadow", true),
+                    toggle("background", "Background", true)
                 )
             )
         )
     )
 
-    /** Sidebar "Main" entries: one per section except Other. */
+    /** Sidebar "Main" entries: one per gameplay section. */
     val mainNav: List<NavItem> =
-        sections.filter { it.id != "other" }.map { NavItem(it.name, it.id, null, it.icon) }
+        sections.filter { it.id != "general" && it.id != "hud" }.map { NavItem(it.name, it.id, null, it.icon) }
 
-    /** Sidebar "Other" entries: direct AutoBuy shortcut, like the reference layout. */
-    val otherNav: List<NavItem> = listOf(NavItem("AutoBuy", "other", "autobuy", SectionIcon.OTHER))
+    /** Sidebar "General" entries: settings pages and the HUD list. */
+    val generalNav: List<NavItem> = listOf(
+        NavItem("Settings", "general", "settings", SectionIcon.SETTINGS),
+        NavItem("Themes", "general", "themes", SectionIcon.THEMES),
+        NavItem("Configs", "general", "configs", SectionIcon.CONFIGS),
+        NavItem("Friends", "general", "friends", SectionIcon.FRIENDS),
+        NavItem("HUD", "hud", null, SectionIcon.HUD)
+    )
 
-    val navCount: Int get() = mainNav.size + otherNav.size
+    val navCount: Int get() = mainNav.size + generalNav.size
 
     fun navItem(index: Int): NavItem? =
-        if (index < mainNav.size) mainNav.getOrNull(index) else otherNav.getOrNull(index - mainNav.size)
+        if (index < mainNav.size) mainNav.getOrNull(index) else generalNav.getOrNull(index - mainNav.size)
 
     fun section(id: String): Section? = sections.firstOrNull { it.id == id }
 

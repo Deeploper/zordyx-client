@@ -33,11 +33,11 @@ object UiLayout {
 
     private const val NAV_X = 44f
     private const val NAV_W = 188f
-    private const val NAV_TOP = 222f
-    private const val NAV_H = 40f
-    private const val NAV_GAP = 4f
-    val otherNav = RectF(NAV_X, 476f, NAV_W, NAV_H)
-    val detach = RectF(NAV_X, 540f, NAV_W, 40f)
+    private const val NAV_H = 26f
+    private const val NAV_GAP = 2f
+    private const val NAV_TOP = 208f
+    const val GENERAL_NAV_TOP = 397f
+    val detach = RectF(NAV_X, 544f, NAV_W, 36f)
 
     val search = RectF(394f, 44f, 148f, 32f)
 
@@ -46,20 +46,52 @@ object UiLayout {
     private const val MODULE_TOP = 104f
     private const val MODULE_H = 50f
     private const val MODULE_GAP = 8f
+    private const val MODULE_VIEW_BOTTOM = 584f
+    private const val MODULE_TRACK_TOP = 104f
+    private const val MODULE_TRACK_HEIGHT = 480f
+    private const val MODULE_SCROLLBAR_X = 548f
+    private const val MODULE_SCROLLBAR_W = 4f
+
+    val moduleViewport = RectF(268f, 96f, 284f, 488f)
 
     const val DETAIL_LEFT = 592f
     const val DETAIL_RIGHT = 928f
     private const val SETTINGS_TOP = 102f
     private const val ROW_GAP = 4f
 
-    fun mainNavRect(index: Int) = RectF(NAV_X, NAV_TOP + index * (NAV_H + NAV_GAP), NAV_W, NAV_H)
+    fun mainNavRect(index: Int) =
+        RectF(NAV_X, NAV_TOP + index * (NAV_H + NAV_GAP), NAV_W, NAV_H)
+
+    fun generalNavRect(index: Int) =
+        RectF(NAV_X, GENERAL_NAV_TOP + index * (NAV_H + NAV_GAP), NAV_W, NAV_H)
 
     fun navRect(index: Int): RectF =
         if (index < ModuleCatalog.mainNav.size) mainNavRect(index)
-        else RectF(otherNav.x, otherNav.y + (index - ModuleCatalog.mainNav.size) * (NAV_H + NAV_GAP), otherNav.w, otherNav.h)
+        else generalNavRect(index - ModuleCatalog.mainNav.size)
 
-    fun moduleRect(index: Int) =
-        RectF(MODULE_X, MODULE_TOP + index * (MODULE_H + MODULE_GAP), MODULE_W, MODULE_H)
+    fun moduleRect(index: Int, scroll: Float = 0f) =
+        RectF(MODULE_X, MODULE_TOP + index * (MODULE_H + MODULE_GAP) - scroll, MODULE_W, MODULE_H)
+
+    fun moduleContentHeight(count: Int): Float =
+        if (count <= 0) 0f else count * (MODULE_H + MODULE_GAP) - MODULE_GAP
+
+    fun moduleMaxScroll(count: Int): Float =
+        (moduleContentHeight(count) - (MODULE_VIEW_BOTTOM - MODULE_TOP)).coerceAtLeast(0f)
+
+    /** Scrollbar thumb for the module list, or null when everything fits. */
+    fun moduleScrollThumb(count: Int, scroll: Float): RectF? {
+        val maxScroll = moduleMaxScroll(count)
+        if (maxScroll <= 0f) return null
+        val content = moduleContentHeight(count)
+        val thumbHeight = (MODULE_TRACK_HEIGHT * MODULE_TRACK_HEIGHT / content)
+            .coerceIn(30f, MODULE_TRACK_HEIGHT)
+        val fraction = (scroll.coerceIn(0f, maxScroll) / maxScroll)
+        val thumbY = MODULE_TRACK_TOP + fraction * (MODULE_TRACK_HEIGHT - thumbHeight)
+        return RectF(MODULE_SCROLLBAR_X, thumbY, MODULE_SCROLLBAR_W, thumbHeight)
+    }
+
+    fun moduleScrollTrack(): RectF =
+        RectF(MODULE_SCROLLBAR_X, MODULE_TRACK_TOP, MODULE_SCROLLBAR_W, MODULE_TRACK_HEIGHT)
 
     fun rowHeight(setting: Setting): Float = when (setting) {
         is Setting.Toggle -> 40f

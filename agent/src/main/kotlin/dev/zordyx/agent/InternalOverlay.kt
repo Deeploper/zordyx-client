@@ -51,6 +51,8 @@ class InternalOverlay(
     private var lastHoverSetting: String? = null
     private var lastHoverDetach = false
     private var lastActiveSetting: String? = null
+    private var lastModuleScroll = 0f
+    private var lastScrollbarActive = false
     private var hasRendered = false
 
     private val skin: BufferedImage? = run {
@@ -75,6 +77,8 @@ class InternalOverlay(
     private var panelY = -1f
     private var wasMouseDown = false
     private var draggingWindow = false
+    private var draggingModuleScroll = false
+    private var scrollGrabOffset = 0f
     private var activeSlider: Setting.Slider? = null
     private var activeSliderModule: Module? = null
     private var grabDx = 0f
@@ -85,6 +89,8 @@ class InternalOverlay(
     private var hoverModule: String? = null
     private var hoverSetting: String? = null
     private var hoverDetach = false
+    private var hoverScrollbar = false
+    private var moduleScroll = 0f
 
     // Key polling (render thread only)
     private val previousKeys = HashMap<Int, Boolean>()
@@ -132,6 +138,7 @@ class InternalOverlay(
             uiDirty = true
             if (!isOpen) {
                 draggingWindow = false
+                draggingModuleScroll = false
                 activeSlider = null
                 activeSliderModule = null
                 restoreCursorIfNeeded(window)
@@ -178,10 +185,15 @@ class InternalOverlay(
 
         val section = selectedSection()
         val module = selectedModule(section)
+        val maxScroll = UiLayout.moduleMaxScroll(section.modules.size)
+        moduleScroll = moduleScroll.coerceIn(0f, maxScroll)
         val navIndex = navIndexAt(lx, ly)
-        val moduleIndex = moduleIndexAt(section, lx, ly)
+        val moduleIndex = moduleIndexAt(section, lx, ly, moduleScroll)
         val row = settingRowAt(module, lx, ly)
         val overDetail = UiLayout.detail.contains(lx, ly)
+        val scrollThumb = UiLayout.moduleScrollThumb(section.modules.size, moduleScroll)
+        val scrollTrack = UiLayout.moduleScrollTrack()
+        val overScrollbar = scrollThumb != null && scrollTrack.contains(lx, ly)
 
         // Update hover highlight state.
         val newHoverNav = navIndex?.let { ModuleCatalog.navItem(it)?.key }
@@ -189,12 +201,14 @@ class InternalOverlay(
         val newHoverSetting = if (overDetail) row?.setting?.id else null
         val newHoverDetach = UiLayout.detach.contains(lx, ly)
         if (newHoverNav != hoverNav || newHoverModule != hoverModule ||
-            newHoverSetting != hoverSetting || newHoverDetach != hoverDetach
+            newHoverSetting != hoverSetting || newHoverDetach != hoverDetach ||
+            overScrollbar != hoverScrollbar
         ) {
             hoverNav = newHoverNav
             hoverModule = newHoverModule
             hoverSetting = newHoverSetting
             hoverDetach = newHoverDetach
+            hoverScrollbar = overScrollbar
             uiDirty = true
         }
 
@@ -209,6 +223,19 @@ class InternalOverlay(
                     return
                 }
                 navIndex != null -> selectNav(navIndex)
+                overScrollbar && scrollThumb != null -> {
+                    draggingModuleScroll = true
+                    if (scrollThumb.contains(lx, ly)) {
+                        scrollGrabOffset = ly - scrollThumb.y
+                    } else {
+                        val thumbTop = (ly - scrollThumb.h / 2f)
+                            .coerceIn(TRACK_TOP, TRACK_TOP + TRACK_HEIGHT - scrollThumb.h)
+                        val fraction = (thumbTop - TRACK_TOP) / (TRACK_HEIGHT - scrollThumb.h)
+                        moduleScroll = fraction * maxScroll
+                        scrollGrabOffset = scrollThumb.h / 2f
+                    }
+                    uiDirty = true
+                }
                 moduleIndex != null -> {
                     val target = section.modules[moduleIndex]
                     if (config.module != target.id) {
@@ -233,6 +260,16 @@ class InternalOverlay(
                     revision++
                     uiDirty = true
                 }
+            } else if (draggingModuleScroll) {
+                val count = section.modules.size
+                val thumb = UiLayout.moduleScrollThumb(count, moduleScroll)
+                val thumbHeight = thumb?.h ?: 30f
+                val top = TRACK_TOP
+                val limit = TRACK_TOP + TRACK_HEIGHT - thumbHeight
+                val thumbTop = (ly - scrollGrabOffset).coerceIn(top, limit.coerceAtLeast(top))
+                val fraction = if (limit > top) (thumbTop - top) / (limit - top) else 0f
+                moduleScroll = fraction * UiLayout.moduleMaxScroll(count)
+                uiDirty = true
             } else if (draggingWindow) {
                 panelX = mx.toFloat() - grabDx
                 panelY = my.toFloat() - grabDy
@@ -250,6 +287,10 @@ class InternalOverlay(
                 config.overlayX = panelX.roundToInt()
                 config.overlayY = panelY.roundToInt()
                 ConfigStore.save(session.configPath, config)
+            }
+            if (draggingModuleScroll) {
+                draggingModuleScroll = false
+                uiDirty = true
             }
         }
         wasMouseDown = mouseDown
@@ -315,6 +356,7 @@ class InternalOverlay(
     fun closeAndRestoreCursor(window: Long) {
         isOpen = false
         draggingWindow = false
+        draggingModuleScroll = false
         activeSlider = null
         activeSliderModule = null
         restoreCursorIfNeeded(window)
@@ -368,9 +410,10 @@ class InternalOverlay(
         return null
     }
 
-    private fun moduleIndexAt(section: Section, lx: Float, ly: Float): Int? {
+    private fun moduleIndexAt(section: Section, lx: Float, ly: Float, scroll: Float): Int? {
+        if (!UiLayout.moduleViewport.contains(lx, ly)) return null
         for (i in section.modules.indices) {
-            if (UiLayout.moduleRect(i).contains(lx, ly)) return i
+            if (UiLayout.moduleRect(i, scroll).contains(lx, ly)) return i
         }
         return null
     }
@@ -384,6 +427,7 @@ class InternalOverlay(
         val targetModule = item.moduleId?.let { ModuleCatalog.module(targetSection.id, it) }
             ?: targetSection.modules.first()
         if (config.section != targetSection.id || config.module != targetModule.id) {
+            if (config.section != targetSection.id) moduleScroll = 0f
             config.section = targetSection.id
             config.module = targetModule.id
             markChanged(save = true)
@@ -491,11 +535,13 @@ class InternalOverlay(
         val renderScale = (s * dpi).coerceIn(0.4f, 2.2f)
         val module = selectedModule(selectedSection())
         val activeId = activeSlider?.takeIf { activeSliderModule == module }?.id
+        val scrollbarActive = draggingModuleScroll || hoverScrollbar
 
         if (!hasRendered || revision != lastRevision ||
             hoverNav != lastHoverNav || hoverModule != lastHoverModule ||
             hoverSetting != lastHoverSetting || hoverDetach != lastHoverDetach ||
-            activeId != lastActiveSetting || abs(renderScale - lastRenderScale) > 0.001f
+            activeId != lastActiveSetting || abs(renderScale - lastRenderScale) > 0.001f ||
+            abs(moduleScroll - lastModuleScroll) > 0.01f || scrollbarActive != lastScrollbarActive
         ) {
             uiDirty = true
         }
@@ -508,10 +554,12 @@ class InternalOverlay(
             lastHoverDetach = hoverDetach
             lastActiveSetting = activeId
             lastRenderScale = renderScale
+            lastModuleScroll = moduleScroll
+            lastScrollbarActive = scrollbarActive
 
             val image = UiRenderer(
                 session, config, skin,
-                UiVisualState(hoverNav, hoverModule, hoverDetach, hoverSetting, activeId)
+                UiVisualState(hoverNav, hoverModule, hoverDetach, hoverSetting, activeId, moduleScroll, scrollbarActive)
             ).render(renderScale.toDouble())
             uploadUi(image)
             uiDirty = false
@@ -572,6 +620,9 @@ class InternalOverlay(
     }
 
     companion object {
+        private const val TRACK_TOP = 104f
+        private const val TRACK_HEIGHT = 480f
+
         private const val VERTEX_SHADER = """
             #version 150 core
             in vec2 aPos;

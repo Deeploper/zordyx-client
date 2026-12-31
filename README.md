@@ -1,6 +1,6 @@
 # Zordyx Client
 
-A Rust Windows launcher plus a Kotlin/Java overlay for **Minecraft 1.21.11 running Fabric Loader**. The overlay is a glass-style ClickGUI drawn directly inside the game window: key logo, player card, Main/Other sidebar, module list and a settings panel for the selected module. It contains no real modules, cheats, mixins, or gameplay changes.
+A Rust Windows launcher plus a Kotlin/Java overlay for **Minecraft 1.21.11 running Fabric Loader**. The overlay is a glass-style ClickGUI drawn directly inside the game window: key logo, player card, Main/General sidebar, scrollable module list and a settings panel for the selected module. It contains no real modules, cheats, mixins, or gameplay changes.
 
 ## Download
 
@@ -17,15 +17,15 @@ The release asset is `Zordyx-Client.exe`, built automatically by GitHub Actions 
 3. Select the `Minecraft 1.21.11 ...` window in the list (other versions are rejected).
 4. Click **Inject**.
 5. Press **Right Alt** while Minecraft is focused to open or close the overlay.
-6. Click a section in the sidebar (Combat, Movement, Render, Player, Util, AutoBuy), then click a module in the middle list.
+6. Click a section in the sidebar (Combat, Visuals, Utility, Network, Donut SMP, Other) or a General entry (Settings, Themes, Configs, Friends, HUD), then click a module in the middle list. Use the list scrollbar for long sections.
 7. Change settings in the right panel: click a toggle, click a dropdown to cycle its options, click a colour swatch to cycle colours, drag a slider.
 8. Drag any empty area of the overlay to move it. Click **Detach** at the bottom of the sidebar to unload the overlay without closing Minecraft.
 
 ## What the overlay shows
 
-- **Sidebar**: the blue key logo, the active account's skin head, username and `UID <username>`, the Main / Other navigation and the Detach button.
-- **Main sections**: Combat, Movement, Render, Player, Util. **Other**: AutoBuy, Configs, Themes.
-- **Module list**: Aura, MaceTarget, TriggerBot, BowSpammer, AutoTotem, TapMouse, AutoGapple, HitSound and more; the selected module is highlighted.
+- **Sidebar**: the blue key logo fitted to its tile, the active account's skin head, username and `UID <username>`, the Main / General navigation and the Detach button.
+- **Main sections**: Combat, Visuals, Utility, Network, Donut SMP, Other. **General**: Settings, Themes, Configs, Friends, HUD.
+- **Module list**: all modules from `Modules.md` as UI-only entries (Aim Assist, Silent Aim, Kill Aura, Chams, Scaffold, Backtrack, Light Detector, FPS Optimizer, Donut SMP Region Map and more); the selected module is highlighted and long lists scroll with the sidebar-style scrollbar.
 - **Settings panel**: the selected module's title, the keybind hint (`Right Alt`) and its controls (toggles, dropdowns, sliders, colour swatches).
 
 Rendering: the whole UI is painted with Java2D into one ARGB image, uploaded as a single RGBA texture and drawn as one quad on Minecraft's render thread. No Swing window, no glyph atlas.
@@ -44,7 +44,7 @@ Default contents:
 {
   "keybind": "Right Alt",
   "section": "combat",
-  "module": "aura",
+  "module": "aimassist",
   "overlayX": null,
   "overlayY": null,
   "values": {}

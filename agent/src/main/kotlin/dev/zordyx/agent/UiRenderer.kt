@@ -9,9 +9,11 @@ import java.awt.RenderingHints
 import java.awt.geom.Arc2D
 import java.awt.geom.Ellipse2D
 import java.awt.geom.Path2D
+import java.awt.geom.Rectangle2D
 import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Hover and drag state passed from the overlay input code to the painter. */
@@ -20,7 +22,9 @@ data class UiVisualState(
     val hoverModule: String? = null,
     val hoverDetach: Boolean = false,
     val hoverSetting: String? = null,
-    val activeSetting: String? = null
+    val activeSetting: String? = null,
+    val moduleScroll: Float = 0f,
+    val scrollbarActive: Boolean = false
 )
 
 /**
@@ -142,9 +146,23 @@ class UiRenderer(
 
         val logo = logoImage
         if (logo != null) {
-            g.drawImage(logo, (logoRect.x + 12.0).toInt(), (logoRect.y + 11.0).toInt(), 52, 52, null)
+            // Fit the cropped key inside the tile at its natural aspect ratio, centred.
+            val pad = 12.0
+            val availW = logoRect.w - pad * 2.0
+            val availH = logoRect.h - pad * 2.0
+            val factor = min(availW / logo.width, availH / logo.height)
+            val drawW = logo.width * factor
+            val drawH = logo.height * factor
+            val drawX = logoRect.x + (logoRect.w - drawW) / 2.0
+            val drawY = logoRect.y + (logoRect.h - drawH) / 2.0
+            g.drawImage(
+                logo,
+                drawX.roundToInt(), drawY.roundToInt(),
+                drawW.roundToInt(), drawH.roundToInt(),
+                null
+            )
         } else {
-            fallbackKey(g, logoRect.x + 38.0, logoRect.y + 38.0)
+            fallbackKey(g, logoRect.x + logoRect.w / 2.0, logoRect.y + logoRect.h / 2.0)
         }
 
         drawText(g, "Zordyx", 130.0, 82.0, 17f, TEXT, bold = true)
@@ -159,17 +177,15 @@ class UiRenderer(
         drawText(g, "UID  ${session.uid.ifBlank { name }}", 98.0, 172.5, 9.2f, MUTED, maxWidth = 120.0)
 
         // Main group.
-        drawGroupLabel(g, "Main", 206.0)
+        drawGroupLabel(g, "Main", 202.0)
         ModuleCatalog.mainNav.forEachIndexed { index, item ->
             drawNavItem(g, UiLayout.mainNavRect(index), item, isNavSelected(item), state.hoverNav == item.key)
         }
 
-        // Other group.
-        drawGroupLabel(g, "Other", 462.0)
-        val otherRows = UiLayout.otherNav
-        ModuleCatalog.otherNav.forEachIndexed { slot, item ->
-            val rect = RectF(otherRows.x, otherRows.y + slot * 44f, otherRows.w, otherRows.h)
-            drawNavItem(g, rect, item, isNavSelected(item), state.hoverNav == item.key)
+        // General group.
+        drawGroupLabel(g, "General", 391.0)
+        ModuleCatalog.generalNav.forEachIndexed { index, item ->
+            drawNavItem(g, UiLayout.generalNavRect(index), item, isNavSelected(item), state.hoverNav == item.key)
         }
 
         // Detach button: unloads the overlay without closing Minecraft.
@@ -195,10 +211,11 @@ class UiRenderer(
         }
     }
 
-    private fun isNavSelected(item: NavItem): Boolean = config.section == item.sectionId
+    private fun isNavSelected(item: NavItem): Boolean =
+        config.section == item.sectionId && (item.moduleId == null || config.module == item.moduleId)
 
     private fun drawGroupLabel(g: Graphics2D, label: String, baseline: Double) {
-        setFont(g, 9.5f, true)
+        setFont(g, 9.0f, true)
         val width = textWidth(g, label)
         val centerX = 138.0
         val lineY = (baseline - 3.2).roundToInt()
@@ -206,24 +223,24 @@ class UiRenderer(
         g.stroke = BasicStroke(1f)
         g.drawLine(56, lineY, (centerX - width / 2.0 - 9.0).roundToInt(), lineY)
         g.drawLine((centerX + width / 2.0 + 9.0).roundToInt(), lineY, 220, lineY)
-        drawCentered(g, label, centerX, baseline - 3.2, 9.5f, DIM, bold = true)
+        drawCentered(g, label, centerX, baseline - 3.2, 9.0f, DIM, bold = true)
     }
 
     private fun drawNavItem(g: Graphics2D, r: RectF, item: NavItem, selected: Boolean, hovered: Boolean) {
         if (selected) {
-            roundRect(g, r.x, r.y, r.w, r.h, 13.0, Color(255, 255, 255, 44), Color(160, 216, 255, 165), 1.2f)
+            roundRect(g, r.x, r.y, r.w, r.h, 10.0, Color(255, 255, 255, 44), Color(160, 216, 255, 165), 1.2f)
         } else if (hovered) {
-            roundRect(g, r.x, r.y, r.w, r.h, 13.0, Color(255, 255, 255, 18), Color(255, 255, 255, 30), 1f)
+            roundRect(g, r.x, r.y, r.w, r.h, 10.0, Color(255, 255, 255, 18), Color(255, 255, 255, 30), 1f)
         }
         val cy = r.y + r.h / 2.0
         if (selected) {
             g.color = Color(120, 216, 255)
-            g.fill(Ellipse2D.Double(r.x + 10.0, cy - 2.4, 4.8, 4.8))
+            g.fill(Ellipse2D.Double(r.x + 7.0, cy - 2.2, 4.4, 4.4))
         }
-        drawIcon(g, item.icon, r.x + 32.0, cy, if (selected) TEXT else MUTED)
+        drawIcon(g, item.icon, r.x + 23.0, cy, if (selected) TEXT else MUTED)
         drawText(
-            g, item.label, r.x + 50.0, cy + 4.2, 12.5f,
-            if (selected) TEXT else MUTED, bold = selected, maxWidth = r.w - 62.0
+            g, item.label, r.x + 38.0, cy + 4.0, 11.5f,
+            if (selected) TEXT else MUTED, bold = selected, maxWidth = r.w - 46.0
         )
     }
 
@@ -243,8 +260,25 @@ class UiRenderer(
         g.stroke = BasicStroke(1f)
         g.drawLine(280, 92, 540, 92)
 
+        val viewport = UiLayout.moduleViewport
+        val oldClip = g.clip
+        g.clip(Rectangle2D.Double(viewport.x.toDouble(), viewport.y.toDouble(), viewport.w.toDouble(), viewport.h.toDouble()))
         section.modules.forEachIndexed { index, item ->
-            drawModuleCard(g, UiLayout.moduleRect(index), item, item.id == module.id, state.hoverModule == item.id)
+            val rect = UiLayout.moduleRect(index, state.moduleScroll)
+            if (rect.bottom >= viewport.y && rect.y <= viewport.bottom) {
+                drawModuleCard(g, rect, item, item.id == module.id, state.hoverModule == item.id)
+            }
+        }
+        g.clip = oldClip
+
+        val thumb = UiLayout.moduleScrollThumb(section.modules.size, state.moduleScroll)
+        if (thumb != null) {
+            val track = UiLayout.moduleScrollTrack()
+            roundRect(g, track.x, track.y, track.w, track.h, 2.0, Color(255, 255, 255, 22), null)
+            roundRect(
+                g, thumb.x, thumb.y, thumb.w, thumb.h, 2.0,
+                if (state.scrollbarActive) Color(160, 216, 255, 220) else Color(255, 255, 255, 96), null
+            )
         }
     }
 
@@ -459,39 +493,32 @@ class UiRenderer(
     private fun drawIcon(g: Graphics2D, icon: SectionIcon, cx: Double, cy: Double, color: Color) {
         when (icon) {
             SectionIcon.COMBAT -> drawBolt(g, cx, cy, color)
-            SectionIcon.MOVEMENT -> {
-                g.color = color
-                g.stroke = BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-                val first = Path2D.Double()
-                first.moveTo(cx - 6.5, cy - 5.0)
-                first.lineTo(cx - 1.5, cy)
-                first.lineTo(cx - 6.5, cy + 5.0)
-                g.draw(first)
-                val second = Path2D.Double()
-                second.moveTo(cx + 0.5, cy - 5.0)
-                second.lineTo(cx + 5.5, cy)
-                second.lineTo(cx + 0.5, cy + 5.0)
-                g.draw(second)
-            }
-            SectionIcon.RENDER -> {
+            SectionIcon.VISUALS -> {
                 g.color = color
                 g.stroke = BasicStroke(1.6f)
                 g.draw(Ellipse2D.Double(cx - 7.5, cy - 4.8, 15.0, 9.6))
                 g.fill(Ellipse2D.Double(cx - 2.6, cy - 2.6, 5.2, 5.2))
             }
-            SectionIcon.PLAYER -> {
-                g.color = color
-                g.stroke = BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-                g.draw(Ellipse2D.Double(cx - 3.4, cy - 7.2, 6.8, 6.8))
-                g.draw(Arc2D.Double(cx - 6.8, cy + 0.6, 13.6, 12.0, 0.0, 180.0, Arc2D.OPEN))
-            }
-            SectionIcon.UTIL -> {
+            SectionIcon.UTILITY -> {
                 g.color = color
                 g.stroke = BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
                 g.drawLine((cx - 7).roundToInt(), (cy - 4).roundToInt(), (cx + 7).roundToInt(), (cy - 4).roundToInt())
                 g.drawLine((cx - 7).roundToInt(), (cy + 4).roundToInt(), (cx + 7).roundToInt(), (cy + 4).roundToInt())
                 g.fill(Ellipse2D.Double(cx - 4.5, cy - 6.6, 5.2, 5.2))
                 g.fill(Ellipse2D.Double(cx + 2.4, cy + 1.4, 5.2, 5.2))
+            }
+            SectionIcon.NETWORK -> {
+                g.color = color
+                g.stroke = BasicStroke(1.5f)
+                g.draw(Ellipse2D.Double(cx - 7.0, cy - 7.0, 14.0, 14.0))
+                g.draw(Ellipse2D.Double(cx - 3.2, cy - 7.0, 6.4, 14.0))
+                g.drawLine((cx - 7).roundToInt(), cy.roundToInt(), (cx + 7).roundToInt(), cy.roundToInt())
+            }
+            SectionIcon.DONUT -> {
+                g.color = color
+                g.stroke = BasicStroke(2.2f)
+                g.draw(Ellipse2D.Double(cx - 7.0, cy - 7.0, 14.0, 14.0))
+                g.fill(Ellipse2D.Double(cx - 4.0, cy - 4.0, 8.0, 8.0))
             }
             SectionIcon.OTHER -> {
                 g.color = color
@@ -501,6 +528,36 @@ class UiRenderer(
                 g.fill(Ellipse2D.Double(cx + 1.2, cy - 4.2, 3.0, 3.0))
                 g.fill(Ellipse2D.Double(cx - 4.2, cy + 1.2, 3.0, 3.0))
                 g.fill(Ellipse2D.Double(cx + 1.2, cy + 1.2, 3.0, 3.0))
+            }
+            SectionIcon.SETTINGS -> drawGear(g, cx, cy, 0.82, color)
+            SectionIcon.THEMES -> drawPalette(g, cx, cy, color)
+            SectionIcon.CONFIGS -> {
+                g.color = color
+                g.stroke = BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                val folder = Path2D.Double()
+                folder.moveTo(cx - 7.0, cy - 4.5)
+                folder.lineTo(cx - 2.5, cy - 4.5)
+                folder.lineTo(cx - 0.8, cy - 2.5)
+                folder.lineTo(cx + 7.0, cy - 2.5)
+                folder.lineTo(cx + 7.0, cy + 5.5)
+                folder.lineTo(cx - 7.0, cy + 5.5)
+                folder.closePath()
+                g.draw(folder)
+            }
+            SectionIcon.FRIENDS -> {
+                g.color = color
+                g.stroke = BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                g.draw(Ellipse2D.Double(cx - 6.5, cy - 6.8, 5.4, 5.4))
+                g.draw(Arc2D.Double(cx - 8.6, cy + 0.4, 9.2, 9.0, 0.0, 180.0, Arc2D.OPEN))
+                g.draw(Ellipse2D.Double(cx + 1.1, cy - 6.0, 4.8, 4.8))
+                g.draw(Arc2D.Double(cx - 0.2, cy + 1.0, 8.2, 8.0, 0.0, 180.0, Arc2D.OPEN))
+            }
+            SectionIcon.HUD -> {
+                g.color = color
+                g.stroke = BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                g.draw(RoundRectangle2D.Double(cx - 7.5, cy - 6.0, 15.0, 10.0, 4.0, 4.0))
+                g.drawLine((cx - 3).roundToInt(), (cy + 7).roundToInt(), (cx + 3).roundToInt(), (cy + 7).roundToInt())
+                g.drawLine(cx.roundToInt(), (cy + 4).roundToInt(), cx.roundToInt(), (cy + 7).roundToInt())
             }
         }
     }
@@ -665,9 +722,42 @@ class UiRenderer(
     }
 
     companion object {
-        private val logoImage: BufferedImage? by lazy {
-            try {
-                UiRenderer::class.java.getResourceAsStream("/logo.png")?.use { ImageIO.read(it) }
+        private val logoImage: BufferedImage? by lazy { loadLogo() }
+
+        /** Loads logo.png and trims its transparent padding so the key can be fitted cleanly. */
+        private fun loadLogo(): BufferedImage? {
+            return try {
+                val source = UiRenderer::class.java.getResourceAsStream("/logo.png")
+                    ?.use { ImageIO.read(it) } ?: return null
+                val w = source.width
+                val h = source.height
+                val pixels = source.getRGB(0, 0, w, h, null, 0, w)
+                var minX = w
+                var minY = h
+                var maxX = -1
+                var maxY = -1
+                for (y in 0 until h) {
+                    val row = y * w
+                    for (x in 0 until w) {
+                        val alpha = (pixels[row + x] ushr 24) and 0xFF
+                        if (alpha > 8) {
+                            if (x < minX) minX = x
+                            if (x > maxX) maxX = x
+                            if (y < minY) minY = y
+                            if (y > maxY) maxY = y
+                        }
+                    }
+                }
+                if (maxX < minX || maxY < minY) return source
+                val sub = source.getSubimage(minX, minY, maxX - minX + 1, maxY - minY + 1)
+                val cropped = BufferedImage(sub.width, sub.height, BufferedImage.TYPE_INT_ARGB)
+                val cg = cropped.createGraphics()
+                try {
+                    cg.drawImage(sub, 0, 0, null)
+                } finally {
+                    cg.dispose()
+                }
+                cropped
             } catch (_: Throwable) {
                 null
             }

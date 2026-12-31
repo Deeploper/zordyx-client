@@ -33,7 +33,7 @@ const AGENT_JAR: &[u8] = include_bytes!("../embedded/zordyx-agent.jar");
 /// Tiny Java runtime containing `java.base` + `jdk.attach`, built with jlink in CI.
 const RUNTIME_ZIP: &[u8] = include_bytes!("../embedded/attach-runtime.zip");
 
-const DEFAULT_CONFIG: &str = "{\n  \"keybind\": \"Right Alt\",\n  \"section\": \"combat\",\n  \"module\": \"aura\",\n  \"overlayX\": null,\n  \"overlayY\": null,\n  \"values\": {}\n}\n";
+const DEFAULT_CONFIG: &str = "{\n  \"keybind\": \"Right Alt\",\n  \"section\": \"combat\",\n  \"module\": \"aimassist\",\n  \"overlayX\": null,\n  \"overlayY\": null,\n  \"values\": {}\n}\n";
 
 struct AppDirs {
     data_dir: PathBuf,

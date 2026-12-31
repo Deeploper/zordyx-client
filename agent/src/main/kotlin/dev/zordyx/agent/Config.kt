@@ -18,7 +18,7 @@ import kotlin.math.roundToInt
 data class Config(
     var keybind: String = "Right Alt",
     var section: String = "combat",
-    var module: String = "aura",
+    var module: String = "aimassist",
     val values: LinkedHashMap<String, String> = LinkedHashMap(),
     var overlayX: Int? = null,
     var overlayY: Int? = null
