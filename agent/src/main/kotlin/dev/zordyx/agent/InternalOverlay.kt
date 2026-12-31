@@ -147,11 +147,6 @@ class InternalOverlay(
         val (fbW, fbH) = gl.getFramebufferSize(window)
         if (winW <= 0 || winH <= 0 || fbW <= 0 || fbH <= 0) return
 
-        if (!initialized) {
-            initGl()
-            initialized = true
-        }
-
         // Scale the overlay to fit comfortably inside the Minecraft window.
         val fitScale = min(winW * 0.9f / LOGICAL_W, winH * 0.9f / LOGICAL_H).coerceIn(0.45f, 1.35f)
         val drawW = LOGICAL_W * fitScale
@@ -238,9 +233,16 @@ class InternalOverlay(
         val prevScissor = gl.glIsEnabled(GlBridge.GL_SCISSOR_TEST)
         val prevBlendSrc = gl.glGetInteger(GlBridge.GL_BLEND_SRC_RGB)
         val prevBlendDst = gl.glGetInteger(GlBridge.GL_BLEND_DST_RGB)
+        val prevSampler = gl.glGetInteger(GlBridge.GL_SAMPLER_BINDING)
         gl.glGetIntegerv(GlBridge.GL_VIEWPORT, savedViewport)
 
         try {
+            // Initialize our GL objects only after Minecraft's state was saved,
+            // so the finally block restores the game's state, not our own.
+            if (!initialized) {
+                initGl()
+                initialized = true
+            }
             gl.glViewport(0, 0, fbW, fbH)
             gl.glDisable(GlBridge.GL_DEPTH_TEST)
             gl.glDisable(GlBridge.GL_CULL_FACE)
@@ -253,6 +255,8 @@ class InternalOverlay(
             gl.glBindBuffer(GlBridge.GL_ARRAY_BUFFER, vbo)
             gl.glUniform2f(uResolution, winW.toFloat(), winH.toFloat())
             gl.glUniform1i(uTex, 0)
+            // Drop any sampler object bound to texture unit 0 by the game.
+            gl.glBindSampler(0, 0)
 
             renderScene(panelX, panelY, fitScale)
         } finally {
@@ -260,6 +264,7 @@ class InternalOverlay(
             gl.glBindBuffer(GlBridge.GL_ARRAY_BUFFER, prevVbo)
             gl.glActiveTexture(prevActiveTex)
             gl.glBindTexture(GlBridge.GL_TEXTURE_2D, prevTex)
+            gl.glBindSampler(0, prevSampler)
             gl.glUseProgram(prevProgram)
             gl.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3])
             gl.glBlendFunc(prevBlendSrc, prevBlendDst)
@@ -377,18 +382,21 @@ class InternalOverlay(
         val decoded = gl.decodePng(bytes) ?: return
         if (decoded.width < 64 || decoded.height < 32) return
 
-        val tex = gl.glGenTextures()
-        gl.glBindTexture(GlBridge.GL_TEXTURE_2D, tex)
-        gl.glPixelStorei(GlBridge.GL_UNPACK_ALIGNMENT, 1)
-        gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_MIN_FILTER, GlBridge.GL_NEAREST)
-        gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_MAG_FILTER, GlBridge.GL_NEAREST)
-        gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_WRAP_S, GlBridge.GL_CLAMP_TO_EDGE)
-        gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_WRAP_T, GlBridge.GL_CLAMP_TO_EDGE)
-        gl.glTexImage2D(
-            GlBridge.GL_TEXTURE_2D, 0, GlBridge.GL_RGBA,
-            decoded.width, decoded.height, 0,
-            GlBridge.GL_RGBA, GlBridge.GL_UNSIGNED_BYTE, decoded.pixels
-        )
+        val tex = gl.withCleanUnpackState {
+            val id = gl.glGenTextures()
+            gl.glBindTexture(GlBridge.GL_TEXTURE_2D, id)
+            gl.glPixelStorei(GlBridge.GL_UNPACK_ALIGNMENT, 1)
+            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_MIN_FILTER, GlBridge.GL_NEAREST)
+            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_MAG_FILTER, GlBridge.GL_NEAREST)
+            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_WRAP_S, GlBridge.GL_CLAMP_TO_EDGE)
+            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_WRAP_T, GlBridge.GL_CLAMP_TO_EDGE)
+            gl.glTexImage2D(
+                GlBridge.GL_TEXTURE_2D, 0, GlBridge.GL_RGBA,
+                decoded.width, decoded.height, 0,
+                GlBridge.GL_RGBA, GlBridge.GL_UNSIGNED_BYTE, decoded.pixels
+            )
+            id
+        }
         skinTex = tex
         skinW = decoded.width
         skinH = decoded.height
@@ -400,18 +408,21 @@ class InternalOverlay(
             if (!Files.isRegularFile(p)) continue
             val bytes = runCatching { Files.readAllBytes(p) }.getOrNull() ?: continue
             val baked = gl.bakeFont(bytes, pixelHeight, 512, 512) ?: continue
-            val tex = gl.glGenTextures()
-            gl.glBindTexture(GlBridge.GL_TEXTURE_2D, tex)
-            gl.glPixelStorei(GlBridge.GL_UNPACK_ALIGNMENT, 1)
-            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_MIN_FILTER, GlBridge.GL_LINEAR)
-            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_MAG_FILTER, GlBridge.GL_LINEAR)
-            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_WRAP_S, GlBridge.GL_CLAMP_TO_EDGE)
-            gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_WRAP_T, GlBridge.GL_CLAMP_TO_EDGE)
-            gl.glTexImage2D(
-                GlBridge.GL_TEXTURE_2D, 0, GlBridge.GL_R8,
-                baked.width, baked.height, 0,
-                GlBridge.GL_RED, GlBridge.GL_UNSIGNED_BYTE, baked.alpha
-            )
+            val tex = gl.withCleanUnpackState {
+                val id = gl.glGenTextures()
+                gl.glBindTexture(GlBridge.GL_TEXTURE_2D, id)
+                gl.glPixelStorei(GlBridge.GL_UNPACK_ALIGNMENT, 1)
+                gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_MIN_FILTER, GlBridge.GL_LINEAR)
+                gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_MAG_FILTER, GlBridge.GL_LINEAR)
+                gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_WRAP_S, GlBridge.GL_CLAMP_TO_EDGE)
+                gl.glTexParameteri(GlBridge.GL_TEXTURE_2D, GlBridge.GL_TEXTURE_WRAP_T, GlBridge.GL_CLAMP_TO_EDGE)
+                gl.glTexImage2D(
+                    GlBridge.GL_TEXTURE_2D, 0, GlBridge.GL_R8,
+                    baked.width, baked.height, 0,
+                    GlBridge.GL_RED, GlBridge.GL_UNSIGNED_BYTE, baked.alpha
+                )
+                id
+            }
             return FontAtlas(tex, pixelHeight, baked)
         }
         return null

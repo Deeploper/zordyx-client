@@ -27,6 +27,7 @@ class GlBridge(loader: ClassLoader) {
         Class.forName("org.lwjgl.stb.STBTTBakedChar", true, loader)
     }.getOrNull()
     private val memoryUtil = runCatching { Class.forName("org.lwjgl.system.MemoryUtil", true, loader) }.getOrNull()
+    private val gl33 = runCatching { Class.forName("org.lwjgl.opengl.GL33", true, loader) }.getOrNull()
 
     // GLFW
     private val mGetWindowSize = glfw.getMethod("glfwGetWindowSize", Long::class.javaPrimitiveType, IntArray::class.java, IntArray::class.java)
@@ -107,6 +108,10 @@ class GlBridge(loader: ClassLoader) {
     private val mGenVertexArrays = gl30.getMethod("glGenVertexArrays")
     private val mBindVertexArray = gl30.getMethod("glBindVertexArray", Int::class.javaPrimitiveType)
     private val mDeleteVertexArrays = gl30.getMethod("glDeleteVertexArrays", Int::class.javaPrimitiveType)
+
+    private val mBindSampler: Method? = gl33?.runCatching {
+        getMethod("glBindSampler", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+    }?.getOrNull()
 
     // Optional STBImage
     private val mStbiLoadFromMemory: Method? = stbImage?.runCatching {
@@ -230,6 +235,42 @@ class GlBridge(loader: ClassLoader) {
     fun glGenVertexArrays(): Int = mGenVertexArrays.invoke(null) as Int
     fun glBindVertexArray(vao: Int) { mBindVertexArray.invoke(null, vao) }
     fun glDeleteVertexArrays(vao: Int) { mDeleteVertexArrays.invoke(null, vao) }
+    fun glBindSampler(unit: Int, sampler: Int) { mBindSampler?.invoke(null, unit, sampler) }
+
+    /**
+     * Minecraft and other mods can leave GL_UNPACK_* pixel-store state dirty
+     * (row length, skip rows/pixels, alignment) and may leave a pixel unpack
+     * buffer bound. Uploading a client-memory texture under that state skews
+     * or garbles the image. This runs [block] with a clean unpack state and
+     * restores the previous state afterwards.
+     */
+    fun <T> withCleanUnpackState(block: () -> T): T {
+        val names = intArrayOf(
+            GL_UNPACK_SWAP_BYTES,
+            GL_UNPACK_LSB_FIRST,
+            GL_UNPACK_ROW_LENGTH,
+            GL_UNPACK_SKIP_PIXELS,
+            GL_UNPACK_SKIP_ROWS,
+            GL_UNPACK_IMAGE_HEIGHT,
+            GL_UNPACK_ALIGNMENT
+        )
+        val saved = IntArray(names.size) { glGetInteger(names[it]) }
+        val savedPbo = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING)
+        try {
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0)
+            glPixelStorei(GL_UNPACK_SWAP_BYTES, 0)
+            glPixelStorei(GL_UNPACK_LSB_FIRST, 0)
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0)
+            glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0)
+            glPixelStorei(GL_UNPACK_SKIP_ROWS, 0)
+            glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0)
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
+            return block()
+        } finally {
+            for (i in names.indices) glPixelStorei(names[i], saved[i])
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, savedPbo)
+        }
+    }
 
     data class DecodedImage(val width: Int, val height: Int, val pixels: ByteBuffer)
 
@@ -363,5 +404,14 @@ class GlBridge(loader: ClassLoader) {
         const val GL_BLEND_SRC_RGB = 0x80C9
         const val GL_BLEND_DST_RGB = 0x80C8
         const val GL_VIEWPORT = 0x0BA2
+        const val GL_SAMPLER_BINDING = 0x8919
+        const val GL_PIXEL_UNPACK_BUFFER = 0x88EC
+        const val GL_PIXEL_UNPACK_BUFFER_BINDING = 0x88EF
+        const val GL_UNPACK_SWAP_BYTES = 0x0CF0
+        const val GL_UNPACK_LSB_FIRST = 0x0CF1
+        const val GL_UNPACK_ROW_LENGTH = 0x0CF2
+        const val GL_UNPACK_SKIP_ROWS = 0x0CF3
+        const val GL_UNPACK_SKIP_PIXELS = 0x0CF4
+        const val GL_UNPACK_IMAGE_HEIGHT = 0x806E
     }
 }
