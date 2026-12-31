@@ -17,6 +17,7 @@
 - Jump Reset
 - W Tap
 - Crystal Aura
+- Hitboxes
 
 ### 👁️ Visuals
 - Anti Debuff
@@ -42,6 +43,7 @@
 - Knife
 - Kill Effect
 - Ambience
+- Sourndings
 
 ### 🛠️ Utility
 - Automace
