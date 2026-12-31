@@ -90,6 +90,7 @@
 - FPS Optimizer
 - No Click Delay
 - Freelook
+- Steaming mode
 
 ---
 
