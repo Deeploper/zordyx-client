@@ -44,6 +44,7 @@
 - Kill Effect
 - Ambience
 - Sourndings
+- Windows
 
 ### 🛠️ Utility
 - Automace
@@ -71,6 +72,7 @@
 - Xray
 - Auto Totem
 - Spear Lunge
+- Turn
 
 ### 🌐 Network
 - Backtrack
