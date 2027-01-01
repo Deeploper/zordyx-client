@@ -33,6 +33,7 @@ class GlBridge(loader: ClassLoader) {
     private val mGetWindowSize = glfw.getMethod("glfwGetWindowSize", Long::class.javaPrimitiveType, IntArray::class.java, IntArray::class.java)
     private val mGetFramebufferSize = glfw.getMethod("glfwGetFramebufferSize", Long::class.javaPrimitiveType, IntArray::class.java, IntArray::class.java)
     private val mGetCursorPos = glfw.getMethod("glfwGetCursorPos", Long::class.javaPrimitiveType, DoubleArray::class.java, DoubleArray::class.java)
+    private val mSetCursorPos = glfw.getMethod("glfwSetCursorPos", Long::class.javaPrimitiveType, Double::class.javaPrimitiveType, Double::class.javaPrimitiveType)
     private val mGetMouseButton = glfw.getMethod("glfwGetMouseButton", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType)
     private val mGetInputMode = glfw.getMethod("glfwGetInputMode", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType)
     private val mSetInputMode = glfw.getMethod("glfwSetInputMode", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
@@ -182,6 +183,10 @@ class GlBridge(loader: ClassLoader) {
     fun getCursorPos(window: Long): Pair<Double, Double> {
         mGetCursorPos.invoke(null, window, curX, curY)
         return curX[0] to curY[0]
+    }
+
+    fun setCursorPos(window: Long, x: Double, y: Double) {
+        mSetCursorPos.invoke(null, window, x, y)
     }
 
     fun isMouseDown(window: Long, button: Int = 0): Boolean =

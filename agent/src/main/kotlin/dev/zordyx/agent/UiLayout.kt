@@ -97,6 +97,7 @@ object UiLayout {
         is Setting.Toggle -> 40f
         is Setting.Dropdown -> 46f
         is Setting.Keybind -> 46f
+        is Setting.Action -> 46f
         is Setting.Slider -> 56f
         is Setting.Swatch -> 44f
     }
@@ -118,6 +119,26 @@ object UiLayout {
     fun dropdownRect(row: SettingRow) = RectF(DETAIL_RIGHT - 196f, row.rect.y + 11f, 196f, 28f)
 
     fun keybindRect(row: SettingRow) = dropdownRect(row)
+
+    fun actionRect(row: SettingRow) = RectF(DETAIL_LEFT, row.rect.y + 8f, DETAIL_RIGHT - DETAIL_LEFT, 30f)
+
+    /** Y coordinate directly below the settings rows of [module]. */
+    fun settingsBottom(module: Module): Float {
+        var y = SETTINGS_TOP
+        for (setting in module.settings) y += rowHeight(setting) + ROW_GAP
+        return y
+    }
+
+    fun friendListTop(module: Module): Float = settingsBottom(module) + 4f
+
+    /** Row for a friend (or the friend-name input when it is the first row). */
+    fun friendRow(index: Int, top: Float) =
+        RectF(DETAIL_LEFT - 8f, top + index * FRIEND_ROW_STEP, DETAIL_RIGHT - DETAIL_LEFT + 16f, 30f)
+
+    private const val FRIEND_ROW_STEP = 34f
+
+    /** Small remove (x) button on the right of a friend row. */
+    fun friendRemoveRect(row: RectF) = RectF(row.right - 38f, row.y + 3f, 26f, 24f)
 
     fun sliderTrack(row: SettingRow) = RectF(DETAIL_LEFT, row.rect.y + 38f, DETAIL_RIGHT - DETAIL_LEFT, 4f)
 

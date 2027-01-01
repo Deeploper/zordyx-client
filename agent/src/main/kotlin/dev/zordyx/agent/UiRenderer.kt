@@ -25,7 +25,12 @@ data class UiVisualState(
     val activeSetting: String? = null,
     val moduleScroll: Float = 0f,
     val scrollbarActive: Boolean = false,
-    val capturingKeybind: Boolean = false
+    val capturingKeybind: Boolean = false,
+    val hoverFriend: Int = -1,
+    /** Non-null while the Friends page is capturing a new friend's name. */
+    val friendInput: String? = null,
+    /** Transient message shown at the bottom of the overlay (e.g. "Config saved"). */
+    val notice: String? = null
 )
 
 /**
@@ -47,6 +52,109 @@ class UiRenderer(
 ) {
     private val section = ModuleCatalog.section(config.section) ?: ModuleCatalog.sections.first()
     private val module = ModuleCatalog.module(section.id, config.module) ?: section.modules.first()
+
+    // Settings / Themes backing values used to style the whole overlay.
+    private val settingsModule = ModuleCatalog.module("general", "settings")
+    private val themesModule = ModuleCatalog.module("general", "themes")
+    private val glassSetting = (settingsModule?.settings?.firstOrNull { it.id == "glass" }) as? Setting.Toggle
+    private val themeSetting = (themesModule?.settings?.firstOrNull { it.id == "theme" }) as? Setting.Dropdown
+    private val accentSetting = (themesModule?.settings?.firstOrNull { it.id == "accent" }) as? Setting.Swatch
+    private val opacitySetting = (themesModule?.settings?.firstOrNull { it.id == "opacity" }) as? Setting.Slider
+
+    private fun themeName(): String {
+        val m = themesModule ?: return "Glass Blue"
+        val s = themeSetting ?: return "Glass Blue"
+        return s.options.getOrElse(config.optionIndex(m, s)) { "Glass Blue" }
+    }
+
+    private fun glassEnabled(): Boolean {
+        val m = settingsModule ?: return true
+        val s = glassSetting ?: return true
+        return config.bool(m, s)
+    }
+
+    private fun opacityFactor(): Float {
+        val m = themesModule ?: return 0.9f
+        val s = opacitySetting ?: return 0.9f
+        return (config.number(m, s) / 100f).coerceIn(0.2f, 1f)
+    }
+
+    private fun accentRgb(): Int {
+        val m = themesModule ?: return 0x38BDF8
+        val s = accentSetting ?: return 0x38BDF8
+        return ModuleCatalog.swatches.getOrElse(config.swatchIndex(m, s)) { 0x38BDF8 }
+    }
+
+    // ---- Live values from Settings / Themes --------------------------------
+
+    private val opacity: Float = opacityFactor()
+    private val glass: Boolean = glassEnabled()
+    private val theme: String = themeName()
+
+    private fun rgbColor(rgb: Int, alpha: Int): Color = Color(
+        (rgb shr 16) and 0xFF,
+        (rgb shr 8) and 0xFF,
+        rgb and 0xFF,
+        alpha.coerceIn(0, 255)
+    )
+
+    private fun alphaScale(alpha: Int, extra: Float = 1f): Int =
+        (alpha * opacity * extra).roundToInt().coerceIn(0, 255)
+
+    private fun withOpacity(color: Color, extra: Float = 1f): Color =
+        Color(color.red, color.green, color.blue, alphaScale(color.alpha, extra))
+
+    private fun accent(alpha: Int): Color = rgbColor(accentRgb(), alpha)
+
+    private fun accentDark(alpha: Int): Color {
+        val rgb = accentRgb()
+        return Color(
+            (((rgb shr 16) and 0xFF) * 70) / 100,
+            (((rgb shr 8) and 0xFF) * 70) / 100,
+            ((rgb and 0xFF) * 70) / 100,
+            alpha.coerceIn(0, 255)
+        )
+    }
+
+    private fun accentLight(alpha: Int): Color {
+        val rgb = accentRgb()
+        fun channel(value: Int): Int = value + ((255 - value) * 52) / 100
+        return Color(
+            channel((rgb shr 16) and 0xFF),
+            channel((rgb shr 8) and 0xFF),
+            channel(rgb and 0xFF),
+            alpha.coerceIn(0, 255)
+        )
+    }
+
+    private fun shellTop(): Color = withOpacity(
+        when (theme) {
+            "Glass Dark" -> Color(46, 54, 74, 244)
+            "Midnight" -> Color(72, 48, 128, 242)
+            else -> Color(128, 148, 180, 226)
+        }
+    )
+
+    private fun shellBottom(): Color = withOpacity(
+        when (theme) {
+            "Glass Dark" -> Color(20, 25, 39, 248)
+            "Midnight" -> Color(26, 16, 58, 248)
+            else -> Color(58, 72, 102, 238)
+        }
+    )
+
+    private fun panelTint(): Color = when (theme) {
+        "Glass Dark" -> Color(164, 182, 220)
+        "Midnight" -> Color(214, 202, 255)
+        else -> Color(255, 255, 255)
+    }
+
+    /** Panel fill: frosted tinted glass when Glass Background is on, flat dark when off. */
+    private fun panelFill(alpha: Int): Color {
+        if (!glass) return Color(14, 22, 38, alphaScale(alpha, 1.15f))
+        val tint = panelTint()
+        return Color(tint.red, tint.green, tint.blue, alphaScale(alpha))
+    }
 
     fun render(scale: Double): BufferedImage {
         val w = (UiLayout.WIDTH * scale).roundToInt().coerceAtLeast(1)
@@ -87,46 +195,62 @@ class UiRenderer(
             UiLayout.shell.x.toDouble(), UiLayout.shell.y.toDouble(),
             UiLayout.shell.w.toDouble(), UiLayout.shell.h.toDouble(), 64.0, 64.0
         )
-        g.paint = GradientPaint(
-            0f, UiLayout.shell.y, Color(128, 148, 180, 226),
-            0f, UiLayout.shell.bottom, Color(58, 72, 102, 238)
-        )
+        g.paint = GradientPaint(0f, UiLayout.shell.y, shellTop(), 0f, UiLayout.shell.bottom, shellBottom())
         g.fill(shellShape)
 
-        // Frosted sheen and a cool glow, clipped inside the shell.
+        // Frosted sheen and an accent glow, clipped inside the shell (glass only).
         val oldClip = g.clip
         g.clip(shellShape)
-        g.paint = GradientPaint(14f, 14f, Color(255, 255, 255, 54), 430f, 360f, Color(255, 255, 255, 0))
-        g.fill(shellShape)
-        g.paint = GradientPaint(952f, 606f, Color(56, 162, 250, 56), 560f, 320f, Color(56, 162, 250, 0))
-        g.fill(shellShape)
+        if (glass) {
+            g.paint = GradientPaint(
+                14f, 14f, withOpacity(Color(255, 255, 255, 54)), 430f, 360f,
+                withOpacity(Color(255, 255, 255, 0))
+            )
+            g.fill(shellShape)
+            g.paint = GradientPaint(
+                952f, 606f, accent(56), 560f, 320f, accent(0)
+            )
+            g.fill(shellShape)
+        }
         g.clip = oldClip
 
-        g.color = Color(255, 255, 255, 110)
+        g.color = Color(255, 255, 255, if (glass) 110 else 70)
         g.stroke = BasicStroke(1.2f)
         g.draw(shellShape)
-        g.color = Color(255, 255, 255, 34)
+        g.color = Color(255, 255, 255, if (glass) 34 else 24)
         g.stroke = BasicStroke(1f)
         g.draw(RoundRectangle2D.Double(15.5, 15.5, UiLayout.shell.w - 3.0, UiLayout.shell.h - 3.0, 61.0, 61.0))
 
-        glassPanel(g, UiLayout.sidebar, 22.0, Color(255, 255, 255, 34), Color(255, 255, 255, 16), Color(255, 255, 255, 52))
-        glassPanel(g, UiLayout.middle, 22.0, Color(255, 255, 255, 24), Color(255, 255, 255, 10), Color(255, 255, 255, 40))
-        glassPanel(g, UiLayout.detail, 22.0, Color(255, 255, 255, 30), Color(255, 255, 255, 12), Color(255, 255, 255, 46))
+        glassPanel(g, UiLayout.sidebar, 22.0, 34, 16, 52)
+        glassPanel(g, UiLayout.middle, 22.0, 24, 10, 40)
+        glassPanel(g, UiLayout.detail, 22.0, 30, 12, 46)
 
         paintSidebar(g)
         paintMiddle(g)
         paintDetail(g)
+        paintNotice(g)
     }
 
-    private fun glassPanel(g: Graphics2D, r: RectF, radius: Double, top: Color, bottom: Color, border: Color) {
+    private fun glassPanel(g: Graphics2D, r: RectF, radius: Double, topAlpha: Int, bottomAlpha: Int, borderAlpha: Int) {
         val shape = RoundRectangle2D.Double(
             r.x.toDouble(), r.y.toDouble(), r.w.toDouble(), r.h.toDouble(), radius * 2.0, radius * 2.0
         )
-        g.paint = GradientPaint(r.x, r.y, top, r.x, r.bottom, bottom)
+        g.paint = GradientPaint(r.x, r.y, panelFill(topAlpha), r.x, r.bottom, panelFill(bottomAlpha))
         g.fill(shape)
-        g.color = border
+        g.color = if (glass) Color(255, 255, 255, borderAlpha) else Color(255, 255, 255, 44)
         g.stroke = BasicStroke(1f)
         g.draw(shape)
+    }
+
+    /** Transient toast shown after config save/load/reset or friend actions. */
+    private fun paintNotice(g: Graphics2D) {
+        val text = state.notice ?: return
+        setFont(g, 11.5f, true)
+        val width = (textWidth(g, text) + 38.0).coerceAtLeast(120.0)
+        val x = (UiLayout.WIDTH - width) / 2.0
+        val y = 568.0
+        roundRect(g, x, y, width, 28.0, 14.0, Color(9, 16, 30, 226), accent(170), 1f)
+        drawCentered(g, text, UiLayout.WIDTH / 2.0, y + 14.0, 11.5f, Color(240, 248, 255), bold = true)
     }
 
     // ------------------------------------------------------------------
@@ -229,13 +353,13 @@ class UiRenderer(
 
     private fun drawNavItem(g: Graphics2D, r: RectF, item: NavItem, selected: Boolean, hovered: Boolean) {
         if (selected) {
-            roundRect(g, r.x, r.y, r.w, r.h, 10.0, Color(255, 255, 255, 44), Color(160, 216, 255, 165), 1.2f)
+            roundRect(g, r.x, r.y, r.w, r.h, 10.0, accent(48), accent(175), 1.2f)
         } else if (hovered) {
-            roundRect(g, r.x, r.y, r.w, r.h, 10.0, Color(255, 255, 255, 18), Color(255, 255, 255, 30), 1f)
+            roundRect(g, r.x, r.y, r.w, r.h, 10.0, Color(255, 255, 255, 18), accent(80), 1f)
         }
         val cy = r.y + r.h / 2.0
         if (selected) {
-            g.color = Color(120, 216, 255)
+            g.color = accent(255)
             g.fill(Ellipse2D.Double(r.x + 7.0, cy - 2.2, 4.4, 4.4))
         }
         drawIcon(g, item.icon, r.x + 23.0, cy, if (selected) TEXT else MUTED)
@@ -281,7 +405,7 @@ class UiRenderer(
             roundRect(g, track.x, track.y, track.w, track.h, 2.0, Color(255, 255, 255, 22), null)
             roundRect(
                 g, thumb.x, thumb.y, thumb.w, thumb.h, 2.0,
-                if (state.scrollbarActive) Color(160, 216, 255, 220) else Color(255, 255, 255, 96), null
+                if (state.scrollbarActive) accent(225) else Color(255, 255, 255, 96), null
             )
         }
     }
@@ -294,9 +418,9 @@ class UiRenderer(
             val shape = RoundRectangle2D.Double(
                 r.x.toDouble(), r.y.toDouble(), r.w.toDouble(), r.h.toDouble(), 28.0, 28.0
             )
-            g.paint = GradientPaint(r.x, r.y, Color(150, 200, 250, 86), r.right, r.bottom, Color(126, 116, 236, 70))
+            g.paint = GradientPaint(r.x, r.y, accentLight(88), r.right, r.bottom, accentDark(72))
             g.fill(shape)
-            g.color = Color(186, 226, 255, 175)
+            g.color = accentLight(180)
             g.stroke = BasicStroke(1.3f)
             g.draw(shape)
         } else if (enabled) {
@@ -311,12 +435,12 @@ class UiRenderer(
             g, r.x + 12.0, cy - 14.0, 28.0, 28.0, 9.0,
             when {
                 enabled -> Color(52, 211, 153, 78)
-                selected -> Color(96, 205, 246, 82)
+                selected -> accent(84)
                 else -> Color(255, 255, 255, 20)
             },
             when {
                 enabled -> Color(134, 239, 172, 190)
-                selected -> Color(180, 230, 255, 170)
+                selected -> accentLight(175)
                 else -> Color(255, 255, 255, 30)
             },
             1f
@@ -351,8 +475,8 @@ class UiRenderer(
         val keyLabel = config.keybind
         val chipW = textWidth(g, keyLabel) + 30.0
         val chipX = UiLayout.DETAIL_RIGHT - chipW
-        roundRect(g, chipX, 46.0, chipW, 22.0, 11.0, Color(255, 255, 255, 18), Color(255, 255, 255, 38), 1f)
-        g.color = Color(120, 216, 255)
+        roundRect(g, chipX, 46.0, chipW, 22.0, 11.0, accent(24), accent(110), 1f)
+        g.color = accent(255)
         g.fill(Ellipse2D.Double(chipX + 9.0, 55.0, 4.4, 4.4))
         drawText(g, keyLabel, chipX + 18.0, 60.6, 9.5f, MUTED, bold = true)
 
@@ -366,7 +490,7 @@ class UiRenderer(
             val hovered = state.hoverSetting == setting.id
             val active = state.activeSetting == setting.id
             if (hovered || active) {
-                roundRect(g, row.rect.x, row.rect.y, row.rect.w, row.rect.h, 10.0, Color(255, 255, 255, 14), null)
+                roundRect(g, row.rect.x, row.rect.y, row.rect.w, row.rect.h, 10.0, accent(18), null)
             }
             when (setting) {
                 is Setting.Toggle -> drawToggleRow(g, row, setting, hovered)
@@ -374,6 +498,7 @@ class UiRenderer(
                 is Setting.Keybind -> drawKeybindRow(g, row, setting, hovered)
                 is Setting.Slider -> drawSliderRow(g, row, setting, hovered || active)
                 is Setting.Swatch -> drawSwatchRow(g, row, setting, hovered)
+                is Setting.Action -> drawActionRow(g, row, setting, hovered)
             }
             if (index < rows.lastIndex) {
                 g.color = Color(255, 255, 255, 20)
@@ -382,6 +507,113 @@ class UiRenderer(
                 g.drawLine(UiLayout.DETAIL_LEFT.toInt(), y, UiLayout.DETAIL_RIGHT.toInt(), y)
             }
         }
+
+        if (section.id == "general" && module.id == "friends") {
+            drawFriendsList(g)
+        }
+    }
+
+    private fun drawActionRow(g: Graphics2D, row: SettingRow, setting: Setting.Action, hovered: Boolean) {
+        val box = UiLayout.actionRect(row)
+        val danger = setting.id == "reset"
+        val fill = when {
+            danger && hovered -> Color(248, 113, 113, 52)
+            danger -> Color(248, 113, 113, 22)
+            hovered -> accent(52)
+            else -> accent(26)
+        }
+        val border = when {
+            danger && hovered -> Color(254, 202, 202, 180)
+            danger -> Color(254, 202, 202, 96)
+            hovered -> accent(195)
+            else -> accent(110)
+        }
+        roundRect(g, box.x, box.y, box.w, box.h, 10.0, fill, border, 1f)
+        drawCentered(g, setting.label, box.x + box.w / 2.0, box.y + box.h / 2.0, 11.5f, TEXT, bold = true)
+    }
+
+    // ------------------------------------------------------------------
+    // Friends page
+    // ------------------------------------------------------------------
+
+    private fun drawFriendsList(g: Graphics2D) {
+        val top = UiLayout.friendListTop(module)
+        val maxRows = ((588f - top) / 34f).toInt().coerceAtLeast(1)
+        val input = state.friendInput
+        var rowIndex = 0
+
+        if (input != null && rowIndex < maxRows) {
+            drawFriendInputRow(g, UiLayout.friendRow(rowIndex, top), input)
+            rowIndex++
+        }
+
+        val friends = config.friends.toList()
+        if (friends.isEmpty() && input == null) {
+            drawText(
+                g, "No friends yet. Click Add Friend to add someone.", UiLayout.DETAIL_LEFT.toDouble(), top + 20.0,
+                11f, DIM, maxWidth = 330.0
+            )
+            return
+        }
+
+        var shown = 0
+        for ((friendIndex, name) in friends.withIndex()) {
+            if (rowIndex >= maxRows) break
+            val row = UiLayout.friendRow(rowIndex, top)
+            drawFriendRow(g, row, friendIndex, name)
+            rowIndex++
+            shown++
+        }
+        if (shown < friends.size) {
+            drawText(
+                g, "+${friends.size - shown} more", UiLayout.DETAIL_LEFT.toDouble(), top + rowIndex * 34f + 14.0,
+                10f, MUTED, bold = true
+            )
+        }
+    }
+
+    private fun drawFriendInputRow(g: Graphics2D, row: RectF, text: String) {
+        val field = RectF(row.x + 8f, row.y + 2f, row.w - 16f, row.h - 4f)
+        roundRect(g, field.x, field.y, field.w, field.h, 9.0, Color(12, 22, 40, 150), accent(180), 1f)
+        val empty = text.isEmpty()
+        val label = if (empty) "Type a name..." else "$text|"
+        drawText(
+            g, label, field.x + 12.0, row.y + 19.5, 11.5f,
+            if (empty) DIM else TEXT, bold = !empty, maxWidth = field.w - 86.0
+        )
+        drawRightText(g, "Enter to add", field.right - 10.0, row.y + 19.0, 9f, accentLight(220), bold = true)
+    }
+
+    private fun drawFriendRow(g: Graphics2D, row: RectF, friendIndex: Int, name: String) {
+        val hovered = state.hoverFriend == friendIndex
+        roundRect(
+            g, row.x, row.y, row.w, row.h, 10.0,
+            if (hovered) accent(24) else Color(255, 255, 255, 12),
+            if (hovered) accent(110) else Color(255, 255, 255, 26), 1f
+        )
+        val cx = row.x + 22.0
+        val cy = row.y + row.h / 2.0
+        g.color = accent(70)
+        g.fill(Ellipse2D.Double(cx - 11.0, cy - 11.0, 22.0, 22.0))
+        g.color = accent(180)
+        g.stroke = BasicStroke(1f)
+        g.draw(Ellipse2D.Double(cx - 11.0, cy - 11.0, 22.0, 22.0))
+        val letter = name.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+        drawCentered(g, letter, cx, cy, 10.5f, TEXT, bold = true)
+        drawText(g, name, row.x + 42.0, cy + 4.0, 12f, TEXT, bold = true, maxWidth = row.w - 92.0)
+
+        val remove = UiLayout.friendRemoveRect(row)
+        roundRect(
+            g, remove.x, remove.y, remove.w, remove.h, 8.0,
+            if (hovered) Color(248, 113, 113, 54) else Color(255, 255, 255, 10),
+            if (hovered) Color(254, 202, 202, 160) else Color(255, 255, 255, 34), 1f
+        )
+        val rx = remove.x + remove.w / 2.0
+        val ry = remove.y + remove.h / 2.0
+        g.color = if (hovered) Color(255, 228, 228) else MUTED
+        g.stroke = BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.drawLine((rx - 4.0).roundToInt(), (ry - 4.0).roundToInt(), (rx + 4.0).roundToInt(), (ry + 4.0).roundToInt())
+        g.drawLine((rx + 4.0).roundToInt(), (ry - 4.0).roundToInt(), (rx - 4.0).roundToInt(), (ry + 4.0).roundToInt())
     }
 
     private fun drawToggleRow(g: Graphics2D, row: SettingRow, setting: Setting.Toggle, hovered: Boolean) {
@@ -396,7 +628,7 @@ class UiRenderer(
         val box = UiLayout.dropdownRect(row)
         roundRect(
             g, box.x, box.y, box.w, box.h, 10.0, FIELD_FILL,
-            if (hovered) Color(170, 220, 255, 140) else FIELD_BORDER, 1f
+            if (hovered) accent(150) else FIELD_BORDER, 1f
         )
         val value = setting.options.getOrElse(config.optionIndex(module, setting)) { "" }
         drawText(g, value, box.x + 12.0, box.y + 18.6, 11f, Color(234, 241, 250), maxWidth = box.w - 38.0)
@@ -410,10 +642,10 @@ class UiRenderer(
         val box = UiLayout.keybindRect(row)
         roundRect(
             g, box.x, box.y, box.w, box.h, 10.0,
-            if (capturing) Color(120, 180, 255, 54) else FIELD_FILL,
+            if (capturing) accent(56) else FIELD_FILL,
             when {
-                capturing -> Color(160, 220, 255, 220)
-                hovered -> Color(170, 220, 255, 140)
+                capturing -> accent(225)
+                hovered -> accent(150)
                 else -> FIELD_BORDER
             },
             1f
@@ -443,18 +675,18 @@ class UiRenderer(
                 (track.w * fraction).coerceAtLeast(track.h).toDouble(), track.h.toDouble(),
                 track.h.toDouble(), track.h.toDouble()
             )
-            g.paint = GradientPaint(track.x, track.y, Color(186, 160, 255), track.right, track.y, Color(124, 104, 240))
+            g.paint = GradientPaint(track.x, track.y, accentLight(255), track.right, track.y, accentDark(255))
             g.fill(shape)
         }
         val kx = track.x + track.w * fraction
         val ky = track.y + track.h / 2.0
-        g.color = Color(167, 139, 250, if (glow) 96 else 48)
+        g.color = accent(if (glow) 100 else 50)
         g.fill(Ellipse2D.Double(kx - 11.0, ky - 11.0, 22.0, 22.0))
         g.color = Color(10, 18, 34, 70)
         g.fill(Ellipse2D.Double(kx - 6.4, ky - 5.6, 12.8, 12.8))
         g.color = Color.WHITE
         g.fill(Ellipse2D.Double(kx - 6.0, ky - 6.0, 12.0, 12.0))
-        g.color = Color(167, 139, 250, 210)
+        g.color = accent(215)
         g.stroke = BasicStroke(1f)
         g.draw(Ellipse2D.Double(kx - 6.0, ky - 6.0, 12.0, 12.0))
     }
@@ -485,12 +717,12 @@ class UiRenderer(
         val ky = r.y + r.h / 2.0
         val kx = if (on) r.right - 10.0 else r.x + 10.0
         if (on) {
-            g.color = Color(167, 139, 250, 70)
+            g.color = accent(72)
             g.fill(Ellipse2D.Double(kx - 13.0, ky - 13.0, 26.0, 26.0))
         }
         val track = RoundRectangle2D.Double(r.x.toDouble(), r.y.toDouble(), r.w.toDouble(), r.h.toDouble(), r.h.toDouble(), r.h.toDouble())
         if (on) {
-            g.paint = GradientPaint(r.x, r.y, Color(183, 156, 255), r.right, r.bottom, Color(126, 104, 240))
+            g.paint = GradientPaint(r.x, r.y, accentLight(255), r.right, r.bottom, accentDark(255))
         } else {
             g.paint = Color(14, 24, 42, 130)
         }

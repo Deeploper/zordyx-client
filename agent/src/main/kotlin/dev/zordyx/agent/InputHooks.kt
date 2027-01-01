@@ -1,169 +1,146 @@
 package dev.zordyx.agent
 
 import com.sun.jna.Callback
+import com.sun.jna.CallbackReference
 import com.sun.jna.Library
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Win32 calls used to block game input while the overlay is open. */
 interface HookUser32 : Library {
-    fun SetWindowsHookExW(idHook: Int, lpfn: Callback, hMod: Pointer?, dwThreadId: Int): Pointer?
-    fun UnhookWindowsHookEx(hhk: Pointer?): Boolean
-    fun CallNextHookEx(hhk: Pointer?, nCode: Int, wParam: Long, lParam: Pointer?): Long
     fun GetForegroundWindow(): Pointer?
     fun GetCursorPos(lpPoint: Pointer): Boolean
     fun ScreenToClient(hWnd: Pointer, lpPoint: Pointer): Boolean
     fun GetClientRect(hWnd: Pointer, lpRect: Pointer): Boolean
     fun GetAsyncKeyState(vKey: Int): Short
+    fun GetWindowLongPtrW(hWnd: Pointer, nIndex: Int): Pointer?
+    fun SetWindowLongPtrW(hWnd: Pointer, nIndex: Int, dwNewLong: Pointer): Pointer?
+    fun CallWindowProcW(lpPrevWndFunc: Pointer, hWnd: Pointer, Msg: Int, wParam: Long, lParam: Long): Long
 }
 
-interface HookKernel32 : Library {
-    fun GetModuleHandleW(lpModuleName: String?): Pointer?
-}
-
-interface LowLevelHookProc : Callback {
-    fun invoke(nCode: Int, wParam: Long, lParam: Pointer?): Long
+/** Subclassed window procedure: (HWND, UINT, WPARAM, LPARAM) -> LRESULT. */
+interface WndProcCallback : Callback {
+    fun invoke(hWnd: Pointer?, msg: Int, wParam: Long, lParam: Long): Long
 }
 
 /**
- * Installs global low-level mouse/keyboard hooks while the overlay is open.
- * Events are swallowed before reaching Minecraft, so clicks, camera movement
- * and key presses cannot interact with the game behind the GUI. The overlay
- * itself polls the cursor and mouse buttons through Win32 instead, and the
- * mouse wheel delta is accumulated from the swallowed wheel events.
+ * Blocks mouse and keyboard messages from reaching the game window while the
+ * overlay is open, by subclassing the window procedure (GWLP_WNDPROC).
+ *
+ * Unlike a low-level mouse hook, swallowing messages here happens after the
+ * system has already moved the cursor, so the physical mouse still moves
+ * freely for the overlay while Minecraft behind it sees no clicks, wheel,
+ * movement or key presses. The overlay reads the cursor and buttons directly
+ * with Win32 polling; wheel events are accumulated from the blocked messages.
  */
 object InputHooks {
-    private const val WH_KEYBOARD_LL = 13
-    private const val WH_MOUSE_LL = 14
-    private const val WM_MOUSEWHEEL = 0x020A
-    private const val WM_LBUTTONDOWN = 0x0201
-    private const val WM_LBUTTONUP = 0x0202
-    private const val WM_RBUTTONDOWN = 0x0204
-    private const val WM_RBUTTONUP = 0x0205
+    private const val GWLP_WNDPROC = -4
+
+    // Window messages blocked while the overlay is open.
+    private const val WM_INPUT = 0x00FF
     private const val WM_KEYDOWN = 0x0100
     private const val WM_KEYUP = 0x0101
+    private const val WM_CHAR = 0x0102
     private const val WM_SYSKEYDOWN = 0x0104
     private const val WM_SYSKEYUP = 0x0105
+    private const val WM_SYSCHAR = 0x0106
+    private const val WM_MOUSEMOVE = 0x0200
+    private const val WM_LBUTTONDOWN = 0x0201
+    private const val WM_LBUTTONUP = 0x0202
+    private const val WM_LBUTTONDBLCLK = 0x0203
+    private const val WM_RBUTTONDOWN = 0x0204
+    private const val WM_RBUTTONUP = 0x0205
+    private const val WM_RBUTTONDBLCLK = 0x0206
+    private const val WM_MBUTTONDOWN = 0x0207
+    private const val WM_MBUTTONUP = 0x0208
+    private const val WM_MBUTTONDBLCLK = 0x0209
+    private const val WM_MOUSEWHEEL = 0x020A
+    private const val WM_XBUTTONDOWN = 0x020B
+    private const val WM_XBUTTONUP = 0x020C
+    private const val WM_XBUTTONDBLCLK = 0x020D
+    private const val WM_MOUSEHWHEEL = 0x020E
     private const val VK_LBUTTON = 0x01
     private const val VK_RBUTTON = 0x02
 
     private val user32: HookUser32 = Native.load("user32", HookUser32::class.java)
-    private val kernel32: HookKernel32 = Native.load("kernel32", HookKernel32::class.java)
-    private val moduleHandle: Pointer? by lazy {
-        runCatching { kernel32.GetModuleHandleW(null) }.getOrNull()
-    }
 
     private val wheelDelta = AtomicInteger(0)
-    private val trackedLeft = AtomicBoolean(false)
-    private val trackedRight = AtomicBoolean(false)
     private val point = Memory(8)
     private val clientRect = Memory(16)
-    private val keyState: MutableSet<Int> = ConcurrentHashMap.newKeySet()
-    private val keyPresses = ConcurrentLinkedQueue<Int>()
     @Volatile private var targetWindow: Pointer? = null
-    @Volatile private var installed = false
-    @Volatile private var mouseHook: Pointer? = null
-    @Volatile private var keyboardHook: Pointer? = null
+    @Volatile private var previousProc: Pointer? = null
+    @Volatile private var windowHooked = false
 
-    private val mouseProc = object : LowLevelHookProc {
-        override fun invoke(nCode: Int, wParam: Long, lParam: Pointer?): Long {
-            val message = wParam.toInt() and 0xFFFF
-            if (nCode >= 0) {
-                when (message) {
-                    WM_LBUTTONDOWN -> trackedLeft.set(true)
-                    WM_LBUTTONUP -> trackedLeft.set(false)
-                    WM_RBUTTONDOWN -> trackedRight.set(true)
-                    WM_RBUTTONUP -> trackedRight.set(false)
+    private val wndProc = object : WndProcCallback {
+        override fun invoke(hWnd: Pointer?, msg: Int, wParam: Long, lParam: Long): Long {
+            val previous = previousProc ?: return 0L
+            when (msg) {
+                WM_MOUSEWHEEL -> {
+                    val delta = ((wParam shr 16) and 0xFFFF).toInt().toShort().toInt()
+                    wheelDelta.addAndGet(delta)
+                    return 0L
                 }
+                // Swallow presses, character input and raw input. Button/key
+                // *release* messages are deliberately allowed through so the
+                // game never keeps a key or mouse button stuck down if it was
+                // held while the overlay opened.
+                WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONDBLCLK,
+                WM_RBUTTONDOWN, WM_RBUTTONDBLCLK,
+                WM_MBUTTONDOWN, WM_MBUTTONDBLCLK,
+                WM_XBUTTONDOWN, WM_XBUTTONDBLCLK, WM_MOUSEHWHEEL,
+                WM_INPUT, WM_KEYDOWN, WM_CHAR, WM_SYSKEYDOWN, WM_SYSCHAR -> return 0L
             }
-            if (nCode >= 0 && isTargetForeground()) {
-                if (message == WM_MOUSEWHEEL) {
-                    val mouseData = lParam?.getInt(8) ?: 0
-                    wheelDelta.addAndGet(mouseData shr 16)
-                }
-                return 1L
-            }
-            return callNext(mouseHook, nCode, wParam, lParam)
+            return runCatching {
+                user32.CallWindowProcW(previous, hWnd ?: Pointer.NULL, msg, wParam, lParam)
+            }.getOrDefault(0L)
         }
     }
 
-    private val keyboardProc = object : LowLevelHookProc {
-        override fun invoke(nCode: Int, wParam: Long, lParam: Pointer?): Long {
-            if (nCode >= 0 && isTargetForeground()) {
-                val message = wParam.toInt() and 0xFFFF
-                val vk = if (message == WM_KEYDOWN || message == WM_KEYUP ||
-                    message == WM_SYSKEYDOWN || message == WM_SYSKEYUP
-                ) (lParam?.getInt(0) ?: 0) else 0
-                when (message) {
-                    WM_KEYDOWN, WM_SYSKEYDOWN -> {
-                        if (vk != 0 && keyState.add(vk)) keyPresses.add(vk)
-                    }
-                    WM_KEYUP, WM_SYSKEYUP -> {
-                        if (vk != 0) keyState.remove(vk)
-                    }
-                }
-                return 1L
-            }
-            return callNext(keyboardHook, nCode, wParam, lParam)
-        }
-    }
+    private val wndProcPointer: Pointer by lazy { CallbackReference.getFunctionPointer(wndProc) }
 
-    val isInstalled: Boolean get() = installed
+    val isInstalled: Boolean get() = windowHooked
 
+    /**
+     * Subclass the game window and start blocking its mouse/keyboard messages.
+     * Must be called on the thread that owns the window (Minecraft's render
+     * thread, where the frame callback runs).
+     */
     fun install(windowHandle: Long) {
-        val handle = if (windowHandle != 0L) Pointer(windowHandle) else user32.GetForegroundWindow()
+        val handle = if (windowHandle != 0L) Pointer(windowHandle) else (user32.GetForegroundWindow() ?: return)
         targetWindow = handle
-        if (installed) return
-        wheelDelta.set(0)
-        trackedLeft.set((user32.GetAsyncKeyState(VK_LBUTTON).toInt() and 0x8000) != 0)
-        trackedRight.set((user32.GetAsyncKeyState(VK_RBUTTON).toInt() and 0x8000) != 0)
-        keyPresses.clear()
-        keyState.clear()
-        // Seed keys that are already held (for example the key that opened the
-        // overlay) so their key-repeat does not register as a new key press.
-        for (vk in 1..254) {
-            runCatching {
-                if ((user32.GetAsyncKeyState(vk).toInt() and 0x8000) != 0) keyState.add(vk)
-            }
+        if (windowHooked) return
+        val previous = runCatching { user32.GetWindowLongPtrW(handle, GWLP_WNDPROC) }.getOrNull()
+        if (previous == null) {
+            ZordyxAgent.log("Input blocking unavailable: could not read the game window procedure")
+            return
         }
-        val module = moduleHandle
-        mouseHook = user32.SetWindowsHookExW(WH_MOUSE_LL, mouseProc, module, 0)
-        keyboardHook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, keyboardProc, module, 0)
-        installed = mouseHook != null || keyboardHook != null
+        val result = runCatching { user32.SetWindowLongPtrW(handle, GWLP_WNDPROC, wndProcPointer) }.getOrNull()
+        if (result == null) {
+            ZordyxAgent.log("Input blocking unavailable: could not subclass the game window")
+            return
+        }
+        previousProc = result
+        windowHooked = true
+        wheelDelta.set(0)
     }
 
+    /** Restore the game's original window procedure and reset captured input. */
     fun uninstall() {
-        if (!installed && mouseHook == null && keyboardHook == null) return
-        runCatching { mouseHook?.let { user32.UnhookWindowsHookEx(it) } }
-        runCatching { keyboardHook?.let { user32.UnhookWindowsHookEx(it) } }
-        mouseHook = null
-        keyboardHook = null
-        installed = false
+        if (!windowHooked) return
+        val target = targetWindow
+        val previous = previousProc
+        if (target != null && previous != null) {
+            runCatching { user32.SetWindowLongPtrW(target, GWLP_WNDPROC, previous) }
+        }
+        previousProc = null
+        windowHooked = false
         wheelDelta.set(0)
-        trackedLeft.set(false)
-        trackedRight.set(false)
-        keyState.clear()
-        keyPresses.clear()
     }
 
     /** Mouse wheel delta accumulated since the last call (120 = one notch). */
     fun drainWheel(): Int = wheelDelta.getAndSet(0)
-
-    /** Virtual-key codes of newly pressed keys since the last call. */
-    fun drainKeyDowns(): List<Int> {
-        if (keyPresses.isEmpty()) return emptyList()
-        val result = ArrayList<Int>()
-        while (true) {
-            val vk = keyPresses.poll() ?: break
-            result.add(vk)
-        }
-        return result
-    }
 
     /**
      * Cursor position in the same screen-coordinate space that GLFW uses for
@@ -193,19 +170,8 @@ object InputHooks {
     }
 
     fun leftDown(): Boolean =
-        (mouseHook != null && trackedLeft.get()) ||
-            (user32.GetAsyncKeyState(VK_LBUTTON).toInt() and 0x8000) != 0
+        (user32.GetAsyncKeyState(VK_LBUTTON).toInt() and 0x8000) != 0
 
     fun rightDown(): Boolean =
-        (mouseHook != null && trackedRight.get()) ||
-            (user32.GetAsyncKeyState(VK_RBUTTON).toInt() and 0x8000) != 0
-
-    private fun isTargetForeground(): Boolean {
-        val target = targetWindow ?: return false
-        val foreground = user32.GetForegroundWindow() ?: return false
-        return foreground == target
-    }
-
-    private fun callNext(hook: Pointer?, nCode: Int, wParam: Long, lParam: Pointer?): Long =
-        user32.CallNextHookEx(hook, nCode, wParam, lParam)
+        (user32.GetAsyncKeyState(VK_RBUTTON).toInt() and 0x8000) != 0
 }

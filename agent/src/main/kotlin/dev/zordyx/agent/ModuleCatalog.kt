@@ -27,6 +27,9 @@ sealed class Setting(val id: String, val label: String) {
 
     /** A keybinding control: click it, then press any key to bind it. */
     class Keybind(id: String, label: String) : Setting(id, label)
+
+    /** A clickable action button (save/load/reset config, add friend, ...). */
+    class Action(id: String, label: String) : Setting(id, label)
 }
 
 data class Module(val id: String, val name: String, val sectionId: String, val settings: List<Setting>)
@@ -57,6 +60,8 @@ object ModuleCatalog {
     private fun swatch(id: String, label: String) = Setting.Swatch(id, label)
 
     private fun keybind(id: String, label: String) = Setting.Keybind(id, label)
+
+    private fun action(id: String, label: String) = Setting.Action(id, label)
 
     private fun m(id: String, name: String, sectionId: String, vararg settings: Setting) =
         Module(id, name, sectionId, settings.toList())
@@ -671,22 +676,17 @@ object ModuleCatalog {
                     "themes", "Themes", "general",
                     dropdown("theme", "Theme", listOf("Glass Blue", "Glass Dark", "Midnight")),
                     swatch("accent", "Accent Color"),
-                    slider("opacity", "Glass Opacity", 50f, 100f, 1f, 90f, "%")
+                    slider("opacity", "Glass Opacity", 20f, 100f, 5f, 90f, "%")
                 ),
                 m(
                     "configs", "Configs", "general",
-                    dropdown("profile", "Profile", listOf("Default", "PvP", "Vanilla")),
-                    toggle("saveOnClose", "Save On Close", true),
-                    toggle("loadOnJoin", "Load On Join", true),
-                    toggle("autoSave", "Auto Save", true)
+                    action("save", "Save Config"),
+                    action("load", "Load Config"),
+                    action("reset", "Reset Config")
                 ),
                 m(
                     "friends", "Friends", "general",
-                    toggle("showFriends", "Show Friends", true),
-                    toggle("friendEsp", "Friend ESP", true),
-                    toggle("friendTracers", "Friend Tracers"),
-                    swatch("color", "Friend Color"),
-                    dropdown("sort", "Sort By", listOf("Name", "Online", "Added"))
+                    action("add", "Add Friend")
                 )
             )
         ),

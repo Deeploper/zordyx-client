@@ -55,6 +55,9 @@ class InternalOverlay(
     private var lastModuleScroll = 0f
     private var lastScrollbarActive = false
     private var lastCapturingKeybind = false
+    private var lastHoverFriend = -1
+    private var lastFriendInput: String? = null
+    private var lastNotice: String? = null
     private var hasRendered = false
 
     private val skin: BufferedImage? = run {
@@ -93,9 +96,15 @@ class InternalOverlay(
     private var hoverSetting: String? = null
     private var hoverDetach = false
     private var hoverScrollbar = false
+    private var hoverFriend = -1
     private var moduleScroll = 0f
     private var moduleScrollTarget = 0f
     private var capturingKeybind = false
+    /** Non-null while the Friends page is waiting for a name to be typed. */
+    private var friendInput: String? = null
+    /** Transient toast text and its expiry timestamp. */
+    private var notice: String? = null
+    private var noticeUntilNanos = 0L
 
     // Open animation (0..1) and frame timing.
     private var openProgress = 1f
@@ -105,16 +114,17 @@ class InternalOverlay(
     private val animationsToggle: Setting.Toggle? =
         (settingsModule?.settings?.firstOrNull { it.id == "animations" }) as? Setting.Toggle
 
-    // Key polling (render thread only)
-    private val previousKeys = HashMap<Int, Boolean>()
+    // Key polling (render thread only). Every virtual key is tracked so keybind
+    // capture accepts any key and the Friends name field can read typing.
+    private val keyStates = BooleanArray(256)
     private var detachCheckTick = 0
 
     // Saved GL state scratch
     private val savedViewport = IntArray(4)
 
     init {
-        for (code in KEY_CODES.values) {
-            previousKeys[code] = Keyboard.isDown(code)
+        for (vk in 1..254) {
+            keyStates[vk] = Keyboard.isDown(vk)
         }
     }
 
@@ -135,6 +145,11 @@ class InternalOverlay(
         else ((now - lastAnimationTick) / 1_000_000_000f).coerceIn(0f, 0.1f)
         lastAnimationTick = now
 
+        if (notice != null && now >= noticeUntilNanos) {
+            notice = null
+            uiDirty = true
+        }
+
         // Check launcher detach flag periodically.
         detachCheckTick++
         if (detachCheckTick >= 15) {
@@ -150,25 +165,13 @@ class InternalOverlay(
         val focused = isFocused(window)
         val keybindCode = keybindCode()
         val pressedCodes = ArrayList<Int>(4)
-        val seenCodes = HashSet<Int>()
 
         // Poll physical keys directly on the render thread (fast Win32 call).
-        for (code in KEY_CODES.values) {
-            val down = Keyboard.isDown(code)
-            val was = previousKeys[code] ?: false
-            if (down && !was && seenCodes.add(code)) pressedCodes.add(code)
-            previousKeys[code] = down
-        }
-        if (KEY_CODES.values.none { it == keybindCode }) {
-            val down = Keyboard.isDown(keybindCode)
-            val was = previousKeys[keybindCode] ?: false
-            if (down && !was && seenCodes.add(keybindCode)) pressedCodes.add(keybindCode)
-            previousKeys[keybindCode] = down
-        }
-        if (InputHooks.isInstalled) {
-            for (vk in InputHooks.drainKeyDowns()) {
-                if (seenCodes.add(vk)) pressedCodes.add(vk)
-            }
+        // Mouse buttons (VK 1..6) are handled separately as clicks/drags.
+        for (vk in 7..254) {
+            val down = Keyboard.isDown(vk)
+            if (down && !keyStates[vk]) pressedCodes.add(vk)
+            keyStates[vk] = down
         }
 
         val wasOpen = isOpen
@@ -176,6 +179,9 @@ class InternalOverlay(
             if (focused && pressedCodes.contains(keybindCode)) {
                 isOpen = true
                 capturingKeybind = false
+                friendInput = null
+                hoverFriend = -1
+                notice = null
                 draggingWindow = false
                 draggingModuleScroll = false
                 activeSlider = null
@@ -231,7 +237,7 @@ class InternalOverlay(
                         uiDirty = true
                     } else {
                         config.keybind = keyNameForCode(vk)
-                        previousKeys[vk] = true
+                        keyStates[vk] = true
                         capturingKeybind = false
                         markChanged(save = true)
                     }
@@ -243,6 +249,8 @@ class InternalOverlay(
                 wasMouseDown = false
                 wasRightDown = false
                 return
+            } else if (friendInput != null) {
+                handleFriendTyping(pressedCodes)
             }
         }
 
@@ -254,8 +262,9 @@ class InternalOverlay(
         }
 
         // Map the cursor into logical (980 x 620) coordinates. While the
-        // overlay is open our low-level hooks own the mouse, so GLFW never
-        // sees its movement or clicks.
+        // overlay is open the game window procedure is subclassed: the physical
+        // cursor still moves normally, while Minecraft never receives the
+        // movement, clicks, wheel or key presses.
         val hooked = InputHooks.isInstalled
         val cursorPos = if (hooked) InputHooks.cursorClientPos(winW, winH) else null
         val mx: Double
@@ -306,6 +315,25 @@ class InternalOverlay(
         val scrollTrack = UiLayout.moduleScrollTrack()
         val overScrollbar = scrollThumb != null && scrollTrack.contains(lx, ly)
 
+        // Friend rows on General -> Friends (below the Add Friend button).
+        var newHoverFriend = -1
+        var friendRemoveHit = false
+        if (overDetail && section.id == "general" && module.id == "friends") {
+            val friendTop = UiLayout.friendListTop(module)
+            val firstRow = if (friendInput != null) 1 else 0
+            val maxRows = ((588f - friendTop) / 34f).toInt().coerceAtLeast(1)
+            for (i in config.friends.indices) {
+                val rowIndex = firstRow + i
+                if (rowIndex >= maxRows) break
+                val rect = UiLayout.friendRow(rowIndex, friendTop)
+                if (rect.contains(lx, ly)) {
+                    newHoverFriend = i
+                    friendRemoveHit = UiLayout.friendRemoveRect(rect).contains(lx, ly)
+                    break
+                }
+            }
+        }
+
         // Update hover highlight state.
         val newHoverNav = navIndex?.let { ModuleCatalog.navItem(it)?.key }
         val newHoverModule = moduleIndex?.let { section.modules[it].id }
@@ -313,13 +341,14 @@ class InternalOverlay(
         val newHoverDetach = UiLayout.detach.contains(lx, ly)
         if (newHoverNav != hoverNav || newHoverModule != hoverModule ||
             newHoverSetting != hoverSetting || newHoverDetach != hoverDetach ||
-            overScrollbar != hoverScrollbar
+            overScrollbar != hoverScrollbar || newHoverFriend != hoverFriend
         ) {
             hoverNav = newHoverNav
             hoverModule = newHoverModule
             hoverSetting = newHoverSetting
             hoverDetach = newHoverDetach
             hoverScrollbar = overScrollbar
+            hoverFriend = newHoverFriend
             uiDirty = true
         }
 
@@ -352,7 +381,11 @@ class InternalOverlay(
                     onDetachRequested()
                     return
                 }
-                navIndex != null -> selectNav(navIndex)
+                navIndex != null -> {
+                    friendInput = null
+                    hoverFriend = -1
+                    selectNav(navIndex)
+                }
                 overScrollbar && scrollThumb != null -> {
                     draggingModuleScroll = true
                     if (scrollThumb.contains(lx, ly)) {
@@ -368,13 +401,19 @@ class InternalOverlay(
                     uiDirty = true
                 }
                 moduleIndex != null -> {
+                    friendInput = null
+                    hoverFriend = -1
                     val target = section.modules[moduleIndex]
                     if (config.module != target.id) {
                         config.module = target.id
+                        uiDirty = true
                         markChanged(save = true)
                     }
                 }
                 overDetail && row != null -> handleSettingPress(module, row, lx, ly)
+                overDetail && newHoverFriend >= 0 -> {
+                    if (friendRemoveHit) removeFriendAt(newHoverFriend)
+                }
                 UiLayout.shell.contains(lx, ly) -> {
                     draggingWindow = true
                     grabDx = mx.toFloat() - panelX
@@ -492,6 +531,8 @@ class InternalOverlay(
         activeSlider = null
         activeSliderModule = null
         capturingKeybind = false
+        friendInput = null
+        hoverFriend = -1
         openProgress = 0f
         InputHooks.uninstall()
         restoreCursorIfNeeded(window, forceVisible)
@@ -618,7 +659,144 @@ class InternalOverlay(
                     uiDirty = true
                 }
             }
+            is Setting.Action -> {
+                if (UiLayout.actionRect(row).contains(lx, ly)) {
+                    performAction(module, setting.id)
+                }
+            }
         }
+    }
+
+    private fun performAction(module: Module, actionId: String) {
+        when (module.id) {
+            "configs" -> when (actionId) {
+                "save" -> {
+                    ConfigStore.save(session.configPath, config)
+                    setNotice("Config saved")
+                }
+                "load" -> {
+                    val loaded = ConfigStore.load(session.configPath)
+                    config.loadFrom(loaded)
+                    resetInteractionState()
+                    panelX = -1f
+                    panelY = -1f
+                    setNotice("Config loaded")
+                    markChanged(save = false)
+                }
+                "reset" -> {
+                    config.resetToDefaults()
+                    ConfigStore.save(session.configPath, config)
+                    resetInteractionState()
+                    panelX = -1f
+                    panelY = -1f
+                    setNotice("Config reset to defaults")
+                    markChanged(save = false)
+                }
+            }
+            "friends" -> if (actionId == "add") {
+                if (friendInput == null) {
+                    friendInput = ""
+                    uiDirty = true
+                } else {
+                    commitFriendInput()
+                }
+            }
+        }
+    }
+
+    /** Cancels in-progress edits after Configs -> Load / Reset replaced the config. */
+    private fun resetInteractionState() {
+        capturingKeybind = false
+        friendInput = null
+        hoverNav = null
+        hoverModule = null
+        hoverSetting = null
+        hoverDetach = false
+        hoverScrollbar = false
+        hoverFriend = -1
+        activeSlider = null
+        activeSliderModule = null
+        draggingWindow = false
+        draggingModuleScroll = false
+        moduleScroll = 0f
+        moduleScrollTarget = 0f
+    }
+
+    private fun handleFriendTyping(pressedCodes: List<Int>) {
+        if (friendInput == null) return
+        for (vk in pressedCodes) {
+            val current = friendInput ?: return
+            when (vk) {
+                0x1B -> {
+                    friendInput = null
+                    uiDirty = true
+                    return
+                }
+                0x0D -> {
+                    commitFriendInput()
+                    return
+                }
+                0x08 -> {
+                    if (current.isNotEmpty()) {
+                        friendInput = current.dropLast(1)
+                        uiDirty = true
+                    }
+                }
+                else -> {
+                    val ch = friendChar(vk)
+                    if (ch != null && current.length < MAX_FRIEND_NAME) {
+                        friendInput = current + ch
+                        uiDirty = true
+                    }
+                }
+            }
+        }
+    }
+
+    private fun friendChar(vk: Int): Char? {
+        val shift = Keyboard.isDown(0xA0) || Keyboard.isDown(0xA1)
+        return when {
+            vk in 0x41..0x5A -> {
+                val lower = ('a' + (vk - 0x41))
+                if (shift) lower.uppercaseChar() else lower
+            }
+            vk in 0x30..0x39 -> '0' + (vk - 0x30)
+            vk == 0x20 -> ' '
+            vk == 0xBD -> if (shift) '_' else '-'
+            vk == 0xBE -> if (shift) ':' else '.'
+            else -> null
+        }
+    }
+
+    private fun commitFriendInput() {
+        val name = friendInput?.trim().orEmpty().take(MAX_FRIEND_NAME)
+        friendInput = null
+        hoverFriend = -1
+        uiDirty = true
+        if (name.isEmpty()) return
+        if (config.friends.any { it.equals(name, ignoreCase = true) }) {
+            setNotice("$name is already in your friends list")
+            return
+        }
+        config.friends.add(name)
+        ConfigStore.save(session.configPath, config)
+        markChanged(save = false)
+        setNotice("Added $name")
+    }
+
+    private fun removeFriendAt(index: Int) {
+        val name = config.friends.toList().getOrNull(index) ?: return
+        config.friends.remove(name)
+        hoverFriend = -1
+        ConfigStore.save(session.configPath, config)
+        markChanged(save = false)
+        setNotice("Removed $name")
+    }
+
+    private fun setNotice(text: String) {
+        notice = text
+        noticeUntilNanos = System.nanoTime() + 2_500_000_000L
+        uiDirty = true
     }
 
     private fun markChanged(save: Boolean) {
@@ -693,6 +871,7 @@ class InternalOverlay(
         if (!hasRendered || revision != lastRevision ||
             hoverNav != lastHoverNav || hoverModule != lastHoverModule ||
             hoverSetting != lastHoverSetting || hoverDetach != lastHoverDetach ||
+            hoverFriend != lastHoverFriend || friendInput != lastFriendInput || notice != lastNotice ||
             activeId != lastActiveSetting || abs(renderScale - lastRenderScale) > 0.001f ||
             abs(moduleScroll - lastModuleScroll) > 0.01f || scrollbarActive != lastScrollbarActive ||
             capturingKeybind != lastCapturingKeybind
@@ -706,6 +885,9 @@ class InternalOverlay(
             lastHoverModule = hoverModule
             lastHoverSetting = hoverSetting
             lastHoverDetach = hoverDetach
+            lastHoverFriend = hoverFriend
+            lastFriendInput = friendInput
+            lastNotice = notice
             lastActiveSetting = activeId
             lastRenderScale = renderScale
             lastModuleScroll = moduleScroll
@@ -715,8 +897,17 @@ class InternalOverlay(
             val image = UiRenderer(
                 session, config, skin,
                 UiVisualState(
-                    hoverNav, hoverModule, hoverDetach, hoverSetting, activeId,
-                    moduleScroll, scrollbarActive, capturingKeybind
+                    hoverNav = hoverNav,
+                    hoverModule = hoverModule,
+                    hoverDetach = hoverDetach,
+                    hoverSetting = hoverSetting,
+                    activeSetting = activeId,
+                    moduleScroll = moduleScroll,
+                    scrollbarActive = scrollbarActive,
+                    capturingKeybind = capturingKeybind,
+                    hoverFriend = hoverFriend,
+                    friendInput = friendInput,
+                    notice = notice
                 )
             ).render(renderScale.toDouble())
             uploadUi(image)
@@ -783,6 +974,7 @@ class InternalOverlay(
     companion object {
         private const val TRACK_TOP = 104f
         private const val TRACK_HEIGHT = 480f
+        private const val MAX_FRIEND_NAME = 16
 
         private const val VERTEX_SHADER = """
             #version 150 core

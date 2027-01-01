@@ -18,8 +18,8 @@ The release asset is `Zordyx-Client.exe`, built automatically by GitHub Actions 
 4. Click **Inject**.
 5. Press **Right Alt** while Minecraft is focused to open or close the overlay.
 6. Click a section in the sidebar (Combat, Visuals, Utility, Network, Donut SMP, Other) or a General entry (Settings, Themes, Configs, Friends, HUD). **Left click** a module in the middle list to open its settings, and **right click** it to enable/disable it. Use the scrollbar or the mouse wheel to scroll long lists.
-7. Change settings in the right panel: click a toggle, click a dropdown to cycle its options, click a colour swatch to cycle colours, drag a slider. In **Settings**, click **Open Keybind** and press any key to rebind the menu key; **Animations** toggles the open/scroll animations.
-8. While the overlay is open, mouse and keyboard input is captured by the overlay so the game behind it does not move or react. Drag any empty area of the overlay to move it. Click **Detach** at the bottom of the sidebar to unload the overlay without closing Minecraft.
+7. Change settings in the right panel: click a toggle, click a dropdown to cycle its options, click a colour swatch to cycle colours, drag a slider. In **Settings**, click **Open Keybind** and press any key to rebind the menu key; **Animations** toggles the open/scroll animations; **Glass Background** switches between frosted glass and a flat dark panel. **Themes** changes the palette/opacity, **Configs** saves, loads or resets `config.json`, and **Friends** lets you type a name with **Add Friend** and remove entries with the `x` button.
+8. While the overlay is open, mouse and keyboard input is blocked from the game window so the game behind it does not move or react, while the physical mouse cursor keeps moving normally for the overlay. Drag any empty area of the overlay to move it. Click **Detach** at the bottom of the sidebar to unload the overlay without closing Minecraft.
 
 ## What the overlay shows
 
@@ -47,11 +47,13 @@ Default contents:
   "module": "aimassist",
   "overlayX": null,
   "overlayY": null,
-  "values": {}
+  "values": {},
+  "enabled": [],
+  "friends": []
 }
 ```
 
-The overlay writes back the selected section/module, every changed setting value (`values`) and the dragged window position. Runtime files (embedded agent, attach runtime, downloaded skin, `agent.log`) live in `%LOCALAPPDATA%\ZordyxClient\`.
+The overlay writes back the selected section/module, every changed setting value (`values`), right-click enabled modules (`enabled`), the Friends list, and the dragged window position. Runtime files (embedded agent, attach runtime, downloaded skin, `agent.log`) live in `%LOCALAPPDATA%\ZordyxClient\`.
 
 ## How injection works
 

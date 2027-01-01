@@ -24,8 +24,37 @@ data class Config(
     var overlayX: Int? = null,
     var overlayY: Int? = null,
     /** Modules switched on with right click, keyed by "sectionId.moduleId". */
-    val enabled: LinkedHashSet<String> = LinkedHashSet()
+    val enabled: LinkedHashSet<String> = LinkedHashSet(),
+    /** Names added on the Friends page (shown as a local friends list). */
+    val friends: LinkedHashSet<String> = LinkedHashSet()
 ) {
+    /** Replaces every value with [other] (used by "Load Config"). */
+    fun loadFrom(other: Config) {
+        keybind = other.keybind
+        section = other.section
+        module = other.module
+        values.clear()
+        values.putAll(other.values)
+        overlayX = other.overlayX
+        overlayY = other.overlayY
+        enabled.clear()
+        enabled.addAll(other.enabled)
+        friends.clear()
+        friends.addAll(other.friends)
+    }
+
+    /** Restores the built-in defaults (used by "Reset Config"). */
+    fun resetToDefaults() {
+        keybind = "Right Alt"
+        section = "combat"
+        module = "aimassist"
+        values.clear()
+        overlayX = null
+        overlayY = null
+        enabled.clear()
+        friends.clear()
+    }
+
     private fun key(module: Module, setting: Setting): String =
         "${module.sectionId}.${module.id}.${setting.id}"
 
@@ -129,6 +158,15 @@ object ConfigStore {
                     }
                 }
             }
+            val friends = root.get("friends")
+            if (friends != null && friends.isJsonArray) {
+                for (element in friends.asJsonArray) {
+                    if (element.isJsonPrimitive && element.asJsonPrimitive.isString) {
+                        val name = element.asString.trim()
+                        if (name.isNotEmpty()) config.friends.add(name)
+                    }
+                }
+            }
             normalize(config)
             return config
         } catch (_: Throwable) {
@@ -170,6 +208,9 @@ object ConfigStore {
             val enabled = JsonArray()
             for (name in config.enabled) enabled.add(name)
             root.add("enabled", enabled)
+            val friends = JsonArray()
+            for (name in config.friends) friends.add(name)
+            root.add("friends", friends)
 
             path.parent?.let { Files.createDirectories(it) }
             val pretty = GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n"
