@@ -751,4 +751,17 @@ object ModuleCatalog {
 
     fun module(sectionId: String, moduleId: String): Module? =
         section(sectionId)?.modules?.firstOrNull { it.id == moduleId }
+
+    /**
+     * Global module search used by the middle-column search bar. Matches module
+     * names and ids (case-insensitive) across every section and HUD page.
+     */
+    fun searchModules(query: String): List<Module> {
+        val needle = query.trim()
+        if (needle.isEmpty()) return emptyList()
+        return sections.flatMap { it.modules }.filter { module ->
+            module.name.contains(needle, ignoreCase = true) ||
+                module.id.contains(needle, ignoreCase = true)
+        }
+    }
 }

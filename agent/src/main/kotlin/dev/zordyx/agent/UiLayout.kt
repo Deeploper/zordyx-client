@@ -41,6 +41,9 @@ object UiLayout {
 
     val search = RectF(394f, 44f, 148f, 32f)
 
+    /** Hit area of the clear (x) icon shown inside the search field. */
+    fun searchClearRect() = RectF(search.right - 34f, search.y + 2f, 30f, search.h - 4f)
+
     private const val MODULE_X = 276f
     private const val MODULE_W = 268f
     private const val MODULE_TOP = 104f

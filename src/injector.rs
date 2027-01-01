@@ -173,12 +173,12 @@ pub fn inject_overlay(window: &MinecraftWindow) -> Result<String, String> {
     let account_type = account
         .as_ref()
         .map(|a| a.account_type.clone())
-        .unwrap_or_else(|| "Offline".to_owned());
+        .unwrap_or_else(|| "Cracked / Offline".to_owned());
 
     let skin_path = session_dir.join("skin.png");
     let _ = fs::remove_file(&skin_path);
     if let Some(account) = &account {
-        let _ = profile::download_skin(&account.id, &skin_path);
+        let _ = profile::download_skin(&account.id, &account.name, &skin_path);
     }
 
     // Materialise embedded assets.

@@ -57,6 +57,8 @@ class InternalOverlay(
     private var lastCapturingKeybind = false
     private var lastHoverFriend = -1
     private var lastFriendInput: String? = null
+    private var lastSearchQuery = ""
+    private var lastSearchFocused = false
     private var lastNotice: String? = null
     private var hasRendered = false
 
@@ -102,6 +104,9 @@ class InternalOverlay(
     private var capturingKeybind = false
     /** Non-null while the Friends page is waiting for a name to be typed. */
     private var friendInput: String? = null
+    /** Text typed into the module search bar and whether it has keyboard focus. */
+    private var searchQuery = ""
+    private var searchFocused = false
     /** Transient toast text and its expiry timestamp. */
     private var notice: String? = null
     private var noticeUntilNanos = 0L
@@ -180,6 +185,8 @@ class InternalOverlay(
                 isOpen = true
                 capturingKeybind = false
                 friendInput = null
+                searchQuery = ""
+                searchFocused = false
                 hoverFriend = -1
                 notice = null
                 draggingWindow = false
@@ -226,8 +233,8 @@ class InternalOverlay(
         panelX = panelX.coerceIn(-UiLayout.WIDTH * fitScale * 0.6f, winW - UiLayout.WIDTH * fitScale * 0.4f)
         panelY = panelY.coerceIn(0f, winH - 60f)
 
-        // Keybind capture (click the keybind option, then press a key) and
-        // the keybind that closes the overlay.
+        // Keybind capture (click the keybind option, then press a key), text
+        // entry (Friends name / search box) and the keybind that closes the overlay.
         if (focused) {
             if (capturingKeybind) {
                 val vk = pressedCodes.firstOrNull()
@@ -242,15 +249,20 @@ class InternalOverlay(
                         markChanged(save = true)
                     }
                 }
-            } else if (wasOpen && pressedCodes.contains(keybindCode)) {
-                // Only an already-open overlay closes on its keybind; the press
-                // that opened it must not immediately close it in the same frame.
-                closeAndRestoreCursor(window, forceVisible = false)
-                wasMouseDown = false
-                wasRightDown = false
-                return
-            } else if (friendInput != null) {
-                handleFriendTyping(pressedCodes)
+            } else {
+                val consumed = when {
+                    friendInput != null -> handleFriendTyping(pressedCodes)
+                    searchFocused -> handleSearchTyping(pressedCodes)
+                    else -> emptySet()
+                }
+                if (wasOpen && pressedCodes.contains(keybindCode) && keybindCode !in consumed) {
+                    // Only an already-open overlay closes on its keybind; the press
+                    // that opened it must not immediately close it in the same frame.
+                    closeAndRestoreCursor(window, forceVisible = false)
+                    wasMouseDown = false
+                    wasRightDown = false
+                    return
+                }
             }
         }
 
@@ -284,7 +296,12 @@ class InternalOverlay(
 
         val section = selectedSection()
         val module = selectedModule(section)
-        val maxScroll = UiLayout.moduleMaxScroll(section.modules.size)
+        val visibleModules = if (searchQuery.isNotBlank()) {
+            ModuleCatalog.searchModules(searchQuery)
+        } else {
+            section.modules
+        }
+        val maxScroll = UiLayout.moduleMaxScroll(visibleModules.size)
         moduleScrollTarget = moduleScrollTarget.coerceIn(0f, maxScroll)
         moduleScroll = moduleScroll.coerceIn(0f, maxScroll)
         if (animating) {
@@ -308,10 +325,10 @@ class InternalOverlay(
         }
 
         val navIndex = navIndexAt(lx, ly)
-        val moduleIndex = moduleIndexAt(section, lx, ly, moduleScroll)
+        val moduleIndex = moduleIndexAt(visibleModules, lx, ly, moduleScroll)
         val row = settingRowAt(module, lx, ly)
         val overDetail = UiLayout.detail.contains(lx, ly)
-        val scrollThumb = UiLayout.moduleScrollThumb(section.modules.size, moduleScroll)
+        val scrollThumb = UiLayout.moduleScrollThumb(visibleModules.size, moduleScroll)
         val scrollTrack = UiLayout.moduleScrollTrack()
         val overScrollbar = scrollThumb != null && scrollTrack.contains(lx, ly)
 
@@ -336,7 +353,7 @@ class InternalOverlay(
 
         // Update hover highlight state.
         val newHoverNav = navIndex?.let { ModuleCatalog.navItem(it)?.key }
-        val newHoverModule = moduleIndex?.let { section.modules[it].id }
+        val newHoverModule = moduleIndex?.let { visibleModules[it].id }
         val newHoverSetting = if (overDetail) row?.setting?.id else null
         val newHoverDetach = UiLayout.detach.contains(lx, ly)
         if (newHoverNav != hoverNav || newHoverModule != hoverModule ||
@@ -359,7 +376,7 @@ class InternalOverlay(
                 uiDirty = true
             }
             if (moduleIndex != null) {
-                val target = section.modules[moduleIndex]
+                val target = visibleModules[moduleIndex]
                 config.toggleEnabled(target)
                 markChanged(save = true)
             }
@@ -372,6 +389,11 @@ class InternalOverlay(
                 capturingKeybind = false
                 uiDirty = true
             }
+            val clickedSearch = UiLayout.search.contains(lx, ly)
+            if (!clickedSearch && searchFocused) {
+                searchFocused = false
+                uiDirty = true
+            }
             when {
                 newHoverDetach -> {
                     wasMouseDown = true
@@ -381,9 +403,22 @@ class InternalOverlay(
                     onDetachRequested()
                     return
                 }
+                clickedSearch -> {
+                    friendInput = null
+                    hoverFriend = -1
+                    capturingKeybind = false
+                    if (searchQuery.isNotEmpty() && UiLayout.searchClearRect().contains(lx, ly)) {
+                        searchQuery = ""
+                        moduleScroll = 0f
+                        moduleScrollTarget = 0f
+                    }
+                    searchFocused = true
+                    uiDirty = true
+                }
                 navIndex != null -> {
                     friendInput = null
                     hoverFriend = -1
+                    clearSearchState(resetScroll = true)
                     selectNav(navIndex)
                 }
                 overScrollbar && scrollThumb != null -> {
@@ -403,8 +438,16 @@ class InternalOverlay(
                 moduleIndex != null -> {
                     friendInput = null
                     hoverFriend = -1
-                    val target = section.modules[moduleIndex]
-                    if (config.module != target.id) {
+                    val target = visibleModules[moduleIndex]
+                    val wasSearching = searchQuery.isNotBlank()
+                    clearSearchState(resetScroll = wasSearching)
+                    val sectionChanged = config.section != target.sectionId
+                    if (sectionChanged || config.module != target.id) {
+                        if (sectionChanged) {
+                            config.section = target.sectionId
+                            moduleScroll = 0f
+                            moduleScrollTarget = 0f
+                        }
                         config.module = target.id
                         uiDirty = true
                         markChanged(save = true)
@@ -431,7 +474,7 @@ class InternalOverlay(
                     uiDirty = true
                 }
             } else if (draggingModuleScroll) {
-                val count = section.modules.size
+                val count = visibleModules.size
                 val thumb = UiLayout.moduleScrollThumb(count, moduleScroll)
                 val thumbHeight = thumb?.h ?: 30f
                 val top = TRACK_TOP
@@ -532,6 +575,8 @@ class InternalOverlay(
         activeSliderModule = null
         capturingKeybind = false
         friendInput = null
+        searchQuery = ""
+        searchFocused = false
         hoverFriend = -1
         openProgress = 0f
         InputHooks.uninstall()
@@ -595,9 +640,9 @@ class InternalOverlay(
         return null
     }
 
-    private fun moduleIndexAt(section: Section, lx: Float, ly: Float, scroll: Float): Int? {
+    private fun moduleIndexAt(modules: List<Module>, lx: Float, ly: Float, scroll: Float): Int? {
         if (!UiLayout.moduleViewport.contains(lx, ly)) return null
-        for (i in section.modules.indices) {
+        for (i in modules.indices) {
             if (UiLayout.moduleRect(i, scroll).contains(lx, ly)) return i
         }
         return null
@@ -708,6 +753,8 @@ class InternalOverlay(
     private fun resetInteractionState() {
         capturingKeybind = false
         friendInput = null
+        searchQuery = ""
+        searchFocused = false
         hoverNav = null
         hoverModule = null
         hoverSetting = null
@@ -722,21 +769,30 @@ class InternalOverlay(
         moduleScrollTarget = 0f
     }
 
-    private fun handleFriendTyping(pressedCodes: List<Int>) {
-        if (friendInput == null) return
+    /**
+     * Handles keys while the Friends name field is active. Returns the keys
+     * that were consumed as text input so the overlay keybind can still close
+     * the menu unless the bound key is itself being typed.
+     */
+    private fun handleFriendTyping(pressedCodes: List<Int>): Set<Int> {
+        val consumed = HashSet<Int>()
+        if (friendInput == null) return consumed
         for (vk in pressedCodes) {
-            val current = friendInput ?: return
+            val current = friendInput ?: return consumed
             when (vk) {
                 0x1B -> {
+                    consumed.add(vk)
                     friendInput = null
                     uiDirty = true
-                    return
+                    return consumed
                 }
                 0x0D -> {
+                    consumed.add(vk)
                     commitFriendInput()
-                    return
+                    return consumed
                 }
                 0x08 -> {
+                    consumed.add(vk)
                     if (current.isNotEmpty()) {
                         friendInput = current.dropLast(1)
                         uiDirty = true
@@ -744,13 +800,83 @@ class InternalOverlay(
                 }
                 else -> {
                     val ch = friendChar(vk)
-                    if (ch != null && current.length < MAX_FRIEND_NAME) {
-                        friendInput = current + ch
-                        uiDirty = true
+                    if (ch != null) {
+                        consumed.add(vk)
+                        if (current.length < MAX_FRIEND_NAME) {
+                            friendInput = current + ch
+                            uiDirty = true
+                        }
                     }
                 }
             }
         }
+        return consumed
+    }
+
+    /** Handles keys while the middle-column search field is focused. */
+    private fun handleSearchTyping(pressedCodes: List<Int>): Set<Int> {
+        val consumed = HashSet<Int>()
+        for (vk in pressedCodes) {
+            when (vk) {
+                0x1B -> {
+                    consumed.add(vk)
+                    if (searchQuery.isNotEmpty()) {
+                        searchQuery = ""
+                        resetModuleScroll()
+                    } else {
+                        searchFocused = false
+                    }
+                    uiDirty = true
+                }
+                0x0D -> {
+                    consumed.add(vk)
+                    searchFocused = false
+                    uiDirty = true
+                }
+                0x08 -> {
+                    consumed.add(vk)
+                    if (searchQuery.isNotEmpty()) {
+                        searchQuery = searchQuery.dropLast(1)
+                        resetModuleScroll()
+                        uiDirty = true
+                    }
+                }
+                0x2E -> {
+                    consumed.add(vk)
+                    if (searchQuery.isNotEmpty()) {
+                        searchQuery = ""
+                        resetModuleScroll()
+                        uiDirty = true
+                    }
+                }
+                else -> {
+                    val ch = friendChar(vk)
+                    if (ch != null) {
+                        consumed.add(vk)
+                        if (searchQuery.length < MAX_SEARCH_LENGTH) {
+                            searchQuery += ch
+                            resetModuleScroll()
+                            uiDirty = true
+                        }
+                    }
+                }
+            }
+        }
+        return consumed
+    }
+
+    private fun resetModuleScroll() {
+        moduleScroll = 0f
+        moduleScrollTarget = 0f
+    }
+
+    /** Clears the search text/focus; optionally returns the module list to the top. */
+    private fun clearSearchState(resetScroll: Boolean) {
+        val changed = searchQuery.isNotEmpty() || searchFocused
+        searchQuery = ""
+        searchFocused = false
+        if (resetScroll) resetModuleScroll()
+        if (changed) uiDirty = true
     }
 
     private fun friendChar(vk: Int): Char? {
@@ -871,7 +997,9 @@ class InternalOverlay(
         if (!hasRendered || revision != lastRevision ||
             hoverNav != lastHoverNav || hoverModule != lastHoverModule ||
             hoverSetting != lastHoverSetting || hoverDetach != lastHoverDetach ||
-            hoverFriend != lastHoverFriend || friendInput != lastFriendInput || notice != lastNotice ||
+            hoverFriend != lastHoverFriend || friendInput != lastFriendInput ||
+            searchQuery != lastSearchQuery || searchFocused != lastSearchFocused ||
+            notice != lastNotice ||
             activeId != lastActiveSetting || abs(renderScale - lastRenderScale) > 0.001f ||
             abs(moduleScroll - lastModuleScroll) > 0.01f || scrollbarActive != lastScrollbarActive ||
             capturingKeybind != lastCapturingKeybind
@@ -887,6 +1015,8 @@ class InternalOverlay(
             lastHoverDetach = hoverDetach
             lastHoverFriend = hoverFriend
             lastFriendInput = friendInput
+            lastSearchQuery = searchQuery
+            lastSearchFocused = searchFocused
             lastNotice = notice
             lastActiveSetting = activeId
             lastRenderScale = renderScale
@@ -907,6 +1037,8 @@ class InternalOverlay(
                     capturingKeybind = capturingKeybind,
                     hoverFriend = hoverFriend,
                     friendInput = friendInput,
+                    searchQuery = searchQuery,
+                    searchFocused = searchFocused,
                     notice = notice
                 )
             ).render(renderScale.toDouble())
@@ -975,6 +1107,7 @@ class InternalOverlay(
         private const val TRACK_TOP = 104f
         private const val TRACK_HEIGHT = 480f
         private const val MAX_FRIEND_NAME = 16
+        private const val MAX_SEARCH_LENGTH = 32
 
         private const val VERTEX_SHADER = """
             #version 150 core

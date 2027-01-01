@@ -248,14 +248,42 @@ object SessionStore {
             val raw = str(name)
             return if (raw.isBlank()) null else Paths.get(raw)
         }
-        val username = str("username").ifBlank { "Player" }
+        val rawUsername = str("username").trim()
+        val rawUid = str("uid").trim()
+        val configPath = Paths.get(str("configPath"))
+
+        // The Rust injector normally resolves the account, but also check the
+        // launchers directly here (OneClient / official launcher) so the overlay
+        // still shows the real username, account type and skin if the session
+        // was written with the "Player" fallback.
+        val sessionIsFallback = rawUsername.isBlank() || rawUsername.equals("Player", ignoreCase = true)
+        val resolved = runCatching { AccountResolver.resolveActive() }.getOrNull()
+        val account = resolved?.takeIf {
+            sessionIsFallback || it.name.equals(rawUsername, ignoreCase = true)
+        }
+        val username = account?.name ?: rawUsername.ifBlank { "Player" }
+        val uid = account?.accountType
+            ?: AccountResolver.normalizeAccountType(rawUid).ifBlank { AccountResolver.CRACKED_OFFLINE }
+
+        var skinPath = optionalPath("skinPath")
+        if (account != null) {
+            val target = skinPath ?: configPath.parent?.resolve("skin.png")
+            if (target != null) {
+                if (!account.name.equals(rawUsername, ignoreCase = true)) {
+                    runCatching { Files.deleteIfExists(target) }
+                }
+                runCatching { AccountResolver.ensureSkin(account, target) }
+                skinPath = target
+            }
+        }
+
         return Session(
             username = username,
-            uid = str("uid").ifBlank { username },
+            uid = uid,
             minecraftVersion = str("minecraftVersion").ifBlank { "1.21.11" },
             loader = str("loader").ifBlank { "Fabric" },
-            skinPath = optionalPath("skinPath"),
-            configPath = Paths.get(str("configPath")),
+            skinPath = skinPath,
+            configPath = configPath,
             logPath = optionalPath("logPath"),
             attachMarkerPath = optionalPath("attachMarkerPath"),
             detachRequestPath = optionalPath("detachRequestPath")

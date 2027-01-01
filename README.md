@@ -1,6 +1,6 @@
 # Zordyx Client
 
-A Rust Windows launcher plus a Kotlin/Java overlay for **Minecraft 1.21.11 running Fabric Loader**. The overlay is a glass-style ClickGUI drawn directly inside the game window: key logo, player card, Main/General sidebar, scrollable module list and a settings panel for the selected module. It contains no real modules, cheats, mixins, or gameplay changes.
+A Rust Windows launcher plus a Kotlin/Java overlay for **Minecraft 1.21.11 running Fabric Loader**. The overlay is a glass-style ClickGUI drawn directly inside the game window: player skin head tile, player card, Main/General sidebar, searchable module list and a settings panel for the selected module. It contains no real modules, cheats, mixins, or gameplay changes.
 
 ## Download
 
@@ -17,13 +17,13 @@ The release asset is `Zordyx-Client.exe`, built automatically by GitHub Actions 
 3. Select the `Minecraft 1.21.11 ...` window in the list (other versions are rejected).
 4. Click **Inject**.
 5. Press **Right Alt** while Minecraft is focused to open or close the overlay.
-6. Click a section in the sidebar (Combat, Visuals, Utility, Network, Donut SMP, Other) or a General entry (Settings, Themes, Configs, Friends, HUD). **Left click** a module in the middle list to open its settings, and **right click** it to enable/disable it. Use the scrollbar or the mouse wheel to scroll long lists.
+6. Click a section in the sidebar (Combat, Visuals, Utility, Network, Donut SMP, Other) or a General entry (Settings, Themes, Configs, Friends, HUD). **Left click** a module in the middle list to open its settings, and **right click** it to enable/disable it. Use the scrollbar or the mouse wheel to scroll long lists. Click the **Search** box and type to filter modules across every section; click a result to jump to it, `Esc` clears, and the `x` icon clears the query.
 7. Change settings in the right panel: click a toggle, click a dropdown to cycle its options, click a colour swatch to cycle colours, drag a slider. In **Settings**, click **Open Keybind** and press any key to rebind the menu key; **Animations** toggles the open/scroll animations; **Glass Background** switches between frosted glass and a flat dark panel. **Themes** changes the palette/opacity, **Configs** saves, loads or resets `config.json`, and **Friends** lets you type a name with **Add Friend** and remove entries with the `x` button.
 8. While the overlay is open, mouse and keyboard input is blocked from the game window so the game behind it does not move or react, while the physical mouse cursor keeps moving normally for the overlay. Drag any empty area of the overlay to move it. Click **Detach** at the bottom of the sidebar to unload the overlay without closing Minecraft.
 
 ## What the overlay shows
 
-- **Sidebar**: the blue key logo fitted to its tile, the active Minecraft account's skin face, username and `UID <Online/Offline>` account type, the Main / General navigation and the Detach button.
+- **Sidebar**: the active Minecraft account's skin head filling the logo tile (the blue key logo is the fallback), the player card with the same skin face, the account username and `UID Premium / Online` or `UID Cracked / Offline` account type, the Main / General navigation and the Detach button.
 - **Main sections**: Combat, Visuals, Utility, Network, Donut SMP, Other. **General**: Settings, Themes, Configs, Friends, HUD.
 - **Module list**: all modules from `Modules.md` as UI-only entries (Aim Assist, Silent Aim, Kill Aura, Chams, Scaffold, Backtrack, Light Detector, FPS Optimizer, Donut SMP Region Map and more); the selected module is highlighted, enabled modules show a green check, and long lists scroll with the scrollbar or mouse wheel.
 - **Settings panel**: the selected module's title, the keybind hint (`Right Alt`) and its controls (toggles, dropdowns, sliders, colour swatches).
@@ -60,7 +60,7 @@ The overlay writes back the selected section/module, every changed setting value
 1. **Rust launcher (`src/injector.rs`)**
    - Detects visible Minecraft windows with Win32 `EnumWindows` + `QueryFullProcessImageNameW` (`src/minecraft.rs`). Only `javaw.exe` / `java.exe` windows are accepted.
    - Accepts a window whose title version is exactly `1.21.11`; OneClient windows skip the version check.
-   - Reads the active account from `%APPDATA%\.minecraft\launcher_accounts.json` (`src/profile.rs`), resolves the skin through Mojang's session server and downloads it with `curl.exe`.
+   - Reads the active account from OneClient's `%APPDATA%\Polyfrost\OneClient\auth.json` first, then the official launcher's `%APPDATA%\.minecraft\launcher_accounts.json` (`src/profile.rs`). Offline accounts are labelled **Cracked / Offline** and Microsoft/Mojang accounts **Premium / Online**. Resolves the skin through Mojang's session server (with a name-based fallback for cracked accounts) and downloads it with `curl.exe`. The injected agent repeats the same account/skin lookup from Kotlin as a safety net.
    - Writes `config.json` defaults, unpacks the embedded agent jar and embedded `jlink` attach runtime to `%LOCALAPPDATA%\ZordyxClient\`, then runs a small Java `AttachHelper` with the embedded Java 21 runtime.
    - Existing-injection detection: the agent writes `session\attached-<pid>.json` while loaded. The launcher checks this marker on every scan (and after Inject/Detach) to show **Injected** and the **Detach** button instead of Inject.
    - Detach: the launcher writes `session\detach-<pid>.flag`; the overlay sees it within a few frames, disposes the GL overlay, releases input hooks, guarantees a visible cursor mode and deletes the marker. The Detach button inside the overlay calls the same shutdown path directly. Either way Minecraft keeps running, and the launcher can inject again afterwards.
@@ -119,7 +119,7 @@ The overlay code itself (`UiRenderer.kt`, `UiLayout.kt`, `ModuleCatalog.kt`) doe
 
 - `src/main.rs` — Rust egui launcher UI: custom title bar, window list, target panel, Inject button.
 - `src/minecraft.rs` — Win32 window/process detection, version parsing, tests.
-- `src/profile.rs` — launcher account JSON reader, Mojang skin resolver, tiny JSON/base64 helpers.
+- `src/profile.rs` — OneClient and official launcher account reader, skin resolver/downloader, tiny JSON/base64 helpers.
 - `src/injector.rs` — version gate, config defaults, embedded asset extraction, attach invocation.
 - `agent/` — Gradle Kotlin/Java project for the overlay agent.
 - `logo.png` — source key logo (also packaged as `agent/src/main/resources/logo.png`).

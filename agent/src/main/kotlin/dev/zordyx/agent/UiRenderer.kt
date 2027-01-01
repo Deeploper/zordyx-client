@@ -29,6 +29,9 @@ data class UiVisualState(
     val hoverFriend: Int = -1,
     /** Non-null while the Friends page is capturing a new friend's name. */
     val friendInput: String? = null,
+    /** Current module search text and whether the search field has keyboard focus. */
+    val searchQuery: String = "",
+    val searchFocused: Boolean = false,
     /** Transient message shown at the bottom of the overlay (e.g. "Config saved"). */
     val notice: String? = null
 )
@@ -39,9 +42,11 @@ data class UiVisualState(
  * texture and draws it as one quad.
  *
  * Layout, from the supplied reference images:
- *  - left sidebar: key logo, player card (skin head, name, UID), Main / Other
- *    navigation and the Detach button
- *  - middle column: selected section title, search field and its module list
+ *  - left sidebar: player skin head tile (key logo fallback), player card
+ *    (skin head, username, account type), Main / Other navigation and the
+ *    Detach button
+ *  - middle column: selected section title, working search field and its
+ *    searchable module list
  *  - right column: selected module title, keybind hint and its settings
  */
 class UiRenderer(
@@ -258,37 +263,38 @@ class UiRenderer(
     // ------------------------------------------------------------------
 
     private fun paintSidebar(g: Graphics2D) {
-        // Logo tile with the supplied blue key logo.
+        // Logo tile: the player's skin head (the blue key logo is the fallback).
         val logoRect = UiLayout.logo
         val logoShape = RoundRectangle2D.Double(
             logoRect.x.toDouble(), logoRect.y.toDouble(), logoRect.w.toDouble(), logoRect.h.toDouble(), 40.0, 40.0
         )
         g.paint = GradientPaint(logoRect.x, logoRect.y, Color(255, 255, 255, 64), logoRect.x, logoRect.bottom, Color(255, 255, 255, 20))
         g.fill(logoShape)
+        if (!drawSkinHeadTile(g, logoRect)) {
+            val logo = logoImage
+            if (logo != null) {
+                // Fit the cropped key inside the tile at its natural aspect ratio, centred.
+                val pad = 12.0
+                val availW = logoRect.w - pad * 2.0
+                val availH = logoRect.h - pad * 2.0
+                val factor = min(availW / logo.width, availH / logo.height)
+                val drawW = logo.width * factor
+                val drawH = logo.height * factor
+                val drawX = logoRect.x + (logoRect.w - drawW) / 2.0
+                val drawY = logoRect.y + (logoRect.h - drawH) / 2.0
+                g.drawImage(
+                    logo,
+                    drawX.roundToInt(), drawY.roundToInt(),
+                    drawW.roundToInt(), drawH.roundToInt(),
+                    null
+                )
+            } else {
+                fallbackKey(g, logoRect.x + logoRect.w / 2.0, logoRect.y + logoRect.h / 2.0)
+            }
+        }
         g.color = Color(255, 255, 255, 86)
         g.stroke = BasicStroke(1.2f)
         g.draw(logoShape)
-
-        val logo = logoImage
-        if (logo != null) {
-            // Fit the cropped key inside the tile at its natural aspect ratio, centred.
-            val pad = 12.0
-            val availW = logoRect.w - pad * 2.0
-            val availH = logoRect.h - pad * 2.0
-            val factor = min(availW / logo.width, availH / logo.height)
-            val drawW = logo.width * factor
-            val drawH = logo.height * factor
-            val drawX = logoRect.x + (logoRect.w - drawW) / 2.0
-            val drawY = logoRect.y + (logoRect.h - drawH) / 2.0
-            g.drawImage(
-                logo,
-                drawX.roundToInt(), drawY.roundToInt(),
-                drawW.roundToInt(), drawH.roundToInt(),
-                null
-            )
-        } else {
-            fallbackKey(g, logoRect.x + logoRect.w / 2.0, logoRect.y + logoRect.h / 2.0)
-        }
 
         drawText(g, "Zordyx", 130.0, 82.0, 17f, TEXT, bold = true)
         drawText(g, "C L I E N T", 131.0, 99.0, 8f, Color(192, 230, 250, 235), bold = true)
@@ -298,8 +304,10 @@ class UiRenderer(
         roundRect(g, card.x, card.y, card.w, card.h, 16.0, Color(255, 255, 255, 22), Color(255, 255, 255, 42), 1f)
         drawAvatar(g, 72.0, 159.0, 17.0)
         val name = session.username.ifBlank { "Player" }
-        drawText(g, name, 98.0, 156.0, 12.5f, TEXT, bold = true, maxWidth = 120.0)
-        drawText(g, "UID  ${session.uid.ifBlank { name }}", 98.0, 172.5, 9.2f, MUTED, maxWidth = 120.0)
+        val accountType = AccountResolver.normalizeAccountType(session.uid)
+            .ifBlank { AccountResolver.CRACKED_OFFLINE }
+        drawText(g, name, 98.0, 156.0, 12.5f, TEXT, bold = true, maxWidth = 126.0)
+        drawText(g, "UID  $accountType", 98.0, 172.5, 8.8f, MUTED, maxWidth = 130.0)
 
         // Main group.
         drawGroupLabel(g, "Main", 202.0)
@@ -374,12 +382,31 @@ class UiRenderer(
     // ------------------------------------------------------------------
 
     private fun paintMiddle(g: Graphics2D) {
-        drawText(g, section.name, 280.0, 67.0, 18.5f, TEXT, bold = true, maxWidth = 104.0)
+        val query = state.searchQuery
+        val searching = query.isNotBlank()
+        val visibleModules = if (searching) ModuleCatalog.searchModules(query) else section.modules
+        drawText(g, if (searching) "Search" else section.name, 280.0, 67.0, 18.5f, TEXT, bold = true, maxWidth = 104.0)
 
         val search = UiLayout.search
-        roundRect(g, search.x, search.y, search.w, search.h, 11.0, FIELD_FILL, FIELD_BORDER, 1f)
-        drawText(g, "Search...", search.x + 13.0, search.y + 20.5, 10.5f, DIM, maxWidth = search.w - 44.0)
-        drawSearchIcon(g, search.right - 19.0, search.y + search.h / 2.0)
+        roundRect(
+            g, search.x, search.y, search.w, search.h, 11.0, FIELD_FILL,
+            if (state.searchFocused) accent(200) else FIELD_BORDER,
+            if (state.searchFocused) 1.4f else 1f
+        )
+        val placeholder = if (state.searchFocused) "Type to search..." else "Search..."
+        val caret = if (state.searchFocused) "|" else ""
+        val searchLabel = if (query.isEmpty()) placeholder else query + caret
+        drawText(
+            g, searchLabel, search.x + 13.0, search.y + 20.5, 10.5f,
+            if (query.isEmpty() && !state.searchFocused) DIM else TEXT,
+            bold = query.isNotEmpty(),
+            maxWidth = search.w - 44.0
+        )
+        if (query.isNotEmpty()) {
+            drawClearIcon(g, search.right - 19.0, search.y + search.h / 2.0)
+        } else {
+            drawSearchIcon(g, search.right - 19.0, search.y + search.h / 2.0)
+        }
 
         g.color = Color(255, 255, 255, 36)
         g.stroke = BasicStroke(1f)
@@ -388,18 +415,24 @@ class UiRenderer(
         val viewport = UiLayout.moduleViewport
         val oldClip = g.clip
         g.clip(Rectangle2D.Double(viewport.x.toDouble(), viewport.y.toDouble(), viewport.w.toDouble(), viewport.h.toDouble()))
-        section.modules.forEachIndexed { index, item ->
+        visibleModules.forEachIndexed { index, item ->
             val rect = UiLayout.moduleRect(index, state.moduleScroll)
             if (rect.bottom >= viewport.y && rect.y <= viewport.bottom) {
                 drawModuleCard(
-                    g, rect, item, item.id == module.id,
+                    g, rect, item, item.sectionId == section.id && item.id == module.id,
                     state.hoverModule == item.id, config.isEnabled(item)
                 )
             }
         }
+        if (visibleModules.isEmpty()) {
+            drawCentered(
+                g, if (searching) "No modules found" else "No modules",
+                viewport.x + viewport.w / 2.0, viewport.y + 150.0, 12f, DIM, bold = true
+            )
+        }
         g.clip = oldClip
 
-        val thumb = UiLayout.moduleScrollThumb(section.modules.size, state.moduleScroll)
+        val thumb = UiLayout.moduleScrollThumb(visibleModules.size, state.moduleScroll)
         if (thumb != null) {
             val track = UiLayout.moduleScrollTrack()
             roundRect(g, track.x, track.y, track.w, track.h, 2.0, Color(255, 255, 255, 22), null)
@@ -736,6 +769,35 @@ class UiRenderer(
         g.fill(Ellipse2D.Double(kx - 7.0, ky - 7.0, 14.0, 14.0))
     }
 
+    /** Draws the player's skin face (with hat layer) filling the logo tile. */
+    private fun drawSkinHeadTile(g: Graphics2D, rect: RectF): Boolean {
+        val skinImage = skin ?: return false
+        if (skinImage.width < 64 || skinImage.height < 32) return false
+        val inset = 1.5
+        val shape = RoundRectangle2D.Double(
+            rect.x + inset, rect.y + inset, rect.w - inset * 2.0, rect.h - inset * 2.0, 37.0, 37.0
+        )
+        val x1 = (rect.x + inset).roundToInt()
+        val y1 = (rect.y + inset).roundToInt()
+        val x2 = (rect.right - inset).roundToInt()
+        val y2 = (rect.bottom - inset).roundToInt()
+        val oldClip = g.clip
+        val oldInterpolation = g.getRenderingHint(RenderingHints.KEY_INTERPOLATION)
+        g.clip = shape
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR)
+        try {
+            g.drawImage(skinImage, x1, y1, x2, y2, 8, 8, 16, 16, null)
+            // Hat / overlay layer sits right next to the face in 64x32+ skins.
+            g.drawImage(skinImage, x1, y1, x2, y2, 40, 8, 48, 16, null)
+        } finally {
+            if (oldInterpolation != null) {
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterpolation)
+            }
+        }
+        g.clip = oldClip
+        return true
+    }
+
     private fun drawAvatar(g: Graphics2D, cx: Double, cy: Double, radius: Double) {
         val circle = Ellipse2D.Double(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
         val oldClip = g.clip
@@ -757,9 +819,7 @@ class UiRenderer(
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR)
             try {
                 g.drawImage(skinImage, x1, y1, x2, y2, 8, 8, 16, 16, null)
-                if (skinImage.height >= 64) {
-                    g.drawImage(skinImage, x1, y1, x2, y2, 40, 8, 48, 16, null)
-                }
+                g.drawImage(skinImage, x1, y1, x2, y2, 40, 8, 48, 16, null)
             } finally {
                 if (oldInterpolation != null) {
                     g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterpolation)
@@ -914,6 +974,13 @@ class UiRenderer(
         g.stroke = BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
         g.draw(Ellipse2D.Double(cx - 4.6, cy - 4.6, 8.2, 8.2))
         g.drawLine((cx + 2.4).roundToInt(), (cy + 2.4).roundToInt(), (cx + 5.4).roundToInt(), (cy + 5.4).roundToInt())
+    }
+
+    private fun drawClearIcon(g: Graphics2D, cx: Double, cy: Double) {
+        g.color = MUTED
+        g.stroke = BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.drawLine((cx - 4.0).roundToInt(), (cy - 4.0).roundToInt(), (cx + 4.0).roundToInt(), (cy + 4.0).roundToInt())
+        g.drawLine((cx + 4.0).roundToInt(), (cy - 4.0).roundToInt(), (cx - 4.0).roundToInt(), (cy + 4.0).roundToInt())
     }
 
     private fun drawChevron(g: Graphics2D, cx: Double, cy: Double, color: Color) {
