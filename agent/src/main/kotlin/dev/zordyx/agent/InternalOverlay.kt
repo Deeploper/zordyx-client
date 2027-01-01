@@ -7,6 +7,7 @@ import java.nio.FloatBuffer
 import java.nio.file.Files
 import javax.imageio.ImageIO
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -53,6 +54,7 @@ class InternalOverlay(
     private var lastActiveSetting: String? = null
     private var lastModuleScroll = 0f
     private var lastScrollbarActive = false
+    private var lastCapturingKeybind = false
     private var hasRendered = false
 
     private val skin: BufferedImage? = run {
@@ -76,6 +78,7 @@ class InternalOverlay(
     private var panelX = -1f
     private var panelY = -1f
     private var wasMouseDown = false
+    private var wasRightDown = false
     private var draggingWindow = false
     private var draggingModuleScroll = false
     private var scrollGrabOffset = 0f
@@ -91,6 +94,16 @@ class InternalOverlay(
     private var hoverDetach = false
     private var hoverScrollbar = false
     private var moduleScroll = 0f
+    private var moduleScrollTarget = 0f
+    private var capturingKeybind = false
+
+    // Open animation (0..1) and frame timing.
+    private var openProgress = 1f
+    private var lastAnimationTick = 0L
+
+    private val settingsModule: Module? = ModuleCatalog.module("general", "settings")
+    private val animationsToggle: Setting.Toggle? =
+        (settingsModule?.settings?.firstOrNull { it.id == "animations" }) as? Setting.Toggle
 
     // Key polling (render thread only)
     private val previousKeys = HashMap<Int, Boolean>()
@@ -105,50 +118,80 @@ class InternalOverlay(
         }
     }
 
+    private fun animationsEnabled(): Boolean {
+        val module = settingsModule ?: return true
+        val toggle = animationsToggle ?: return true
+        return config.bool(module, toggle)
+    }
+
+    private fun keybindCode(): Int = Keyboard.codeFor(config.keybind)
+
     /** Called on Minecraft's Render thread inside `GLFW.glfwSwapBuffers`. */
     fun onFrame(window: Long, detachFlagExists: () -> Boolean) {
         if (disposed) return
+
+        val now = System.nanoTime()
+        val dt = if (lastAnimationTick == 0L) 0f
+        else ((now - lastAnimationTick) / 1_000_000_000f).coerceIn(0f, 0.1f)
+        lastAnimationTick = now
 
         // Check launcher detach flag periodically.
         detachCheckTick++
         if (detachCheckTick >= 15) {
             detachCheckTick = 0
             if (detachFlagExists()) {
-                closeAndRestoreCursor(window)
+                closeAndRestoreCursor(window, forceVisible = true)
                 dispose()
                 onDetachRequested()
                 return
             }
         }
 
-        // Poll keybinds directly on the render thread (fast Win32 call).
         val focused = isFocused(window)
-        var pressed: String? = null
-        for ((name, code) in KEY_CODES) {
+        val keybindCode = keybindCode()
+        val pressedCodes = ArrayList<Int>(4)
+        val seenCodes = HashSet<Int>()
+
+        // Poll physical keys directly on the render thread (fast Win32 call).
+        for (code in KEY_CODES.values) {
             val down = Keyboard.isDown(code)
             val was = previousKeys[code] ?: false
-            if (down && !was && pressed == null) {
-                pressed = name
-            }
+            if (down && !was && seenCodes.add(code)) pressedCodes.add(code)
             previousKeys[code] = down
         }
+        if (KEY_CODES.values.none { it == keybindCode }) {
+            val down = Keyboard.isDown(keybindCode)
+            val was = previousKeys[keybindCode] ?: false
+            if (down && !was && seenCodes.add(keybindCode)) pressedCodes.add(keybindCode)
+            previousKeys[keybindCode] = down
+        }
+        if (InputHooks.isInstalled) {
+            for (vk in InputHooks.drainKeyDowns()) {
+                if (seenCodes.add(vk)) pressedCodes.add(vk)
+            }
+        }
 
-        if (focused && pressed != null && pressed == config.keybind) {
-            isOpen = !isOpen
-            uiDirty = true
-            if (!isOpen) {
+        val wasOpen = isOpen
+        if (!isOpen) {
+            if (focused && pressedCodes.contains(keybindCode)) {
+                isOpen = true
+                capturingKeybind = false
                 draggingWindow = false
                 draggingModuleScroll = false
                 activeSlider = null
                 activeSliderModule = null
+                openProgress = if (animationsEnabled()) 0f else 1f
+                uiDirty = true
+                InputHooks.install(gl.getWin32Window(window))
+            } else {
                 restoreCursorIfNeeded(window)
+                InputHooks.uninstall()
+                wasMouseDown = false
+                wasRightDown = false
+                return
             }
-        }
-
-        if (!isOpen) {
-            restoreCursorIfNeeded(window)
-            wasMouseDown = false
-            return
+        } else if (!InputHooks.isInstalled) {
+            InputHooks.install(gl.getWin32Window(window))
         }
 
         // Unlock cursor while overlay is open so the user can click controls.
@@ -177,16 +220,84 @@ class InternalOverlay(
         panelX = panelX.coerceIn(-UiLayout.WIDTH * fitScale * 0.6f, winW - UiLayout.WIDTH * fitScale * 0.4f)
         panelY = panelY.coerceIn(0f, winH - 60f)
 
-        // Map the cursor into logical (980 x 620) coordinates.
-        val (mx, my) = gl.getCursorPos(window)
-        val mouseDown = gl.isMouseDown(window, 0)
+        // Keybind capture (click the keybind option, then press a key) and
+        // the keybind that closes the overlay.
+        if (focused) {
+            if (capturingKeybind) {
+                val vk = pressedCodes.firstOrNull()
+                if (vk != null) {
+                    if (vk == 0x1B) {
+                        capturingKeybind = false
+                        uiDirty = true
+                    } else {
+                        config.keybind = keyNameForCode(vk)
+                        previousKeys[vk] = true
+                        capturingKeybind = false
+                        markChanged(save = true)
+                    }
+                }
+            } else if (wasOpen && pressedCodes.contains(keybindCode)) {
+                // Only an already-open overlay closes on its keybind; the press
+                // that opened it must not immediately close it in the same frame.
+                closeAndRestoreCursor(window, forceVisible = false)
+                wasMouseDown = false
+                wasRightDown = false
+                return
+            }
+        }
+
+        val animating = animationsEnabled()
+        if (!animating) {
+            openProgress = 1f
+        } else if (openProgress < 1f) {
+            openProgress = (openProgress + dt / 0.22f).coerceIn(0f, 1f)
+        }
+
+        // Map the cursor into logical (980 x 620) coordinates. While the
+        // overlay is open our low-level hooks own the mouse, so GLFW never
+        // sees its movement or clicks.
+        val hooked = InputHooks.isInstalled
+        val cursorPos = if (hooked) InputHooks.cursorClientPos(winW, winH) else null
+        val mx: Double
+        val my: Double
+        if (cursorPos != null) {
+            mx = cursorPos.first
+            my = cursorPos.second
+        } else {
+            val pos = gl.getCursorPos(window)
+            mx = pos.first
+            my = pos.second
+        }
+        val mouseDown = focused && (if (hooked) InputHooks.leftDown() else gl.isMouseDown(window, 0))
+        val rightDown = focused && (if (hooked) InputHooks.rightDown() else gl.isMouseDown(window, 1))
         val lx = (mx.toFloat() - panelX) / fitScale
         val ly = (my.toFloat() - panelY) / fitScale
 
         val section = selectedSection()
         val module = selectedModule(section)
         val maxScroll = UiLayout.moduleMaxScroll(section.modules.size)
+        moduleScrollTarget = moduleScrollTarget.coerceIn(0f, maxScroll)
         moduleScroll = moduleScroll.coerceIn(0f, maxScroll)
+        if (animating) {
+            val diff = moduleScrollTarget - moduleScroll
+            if (abs(diff) > 0.05f) {
+                val factor = 1f - exp((-18f * dt).toDouble()).toFloat()
+                moduleScroll += diff * factor
+            } else {
+                moduleScroll = moduleScrollTarget
+            }
+        } else {
+            moduleScroll = moduleScrollTarget
+        }
+
+        // Mouse wheel scrolls the module list.
+        val wheel = if (focused && hooked) InputHooks.drainWheel() else 0
+        if (wheel != 0 && UiLayout.middle.contains(lx, ly)) {
+            val step = (wheel / 120f) * 72f
+            moduleScrollTarget = (moduleScrollTarget - step).coerceIn(0f, maxScroll)
+            if (!animating) moduleScroll = moduleScrollTarget
+        }
+
         val navIndex = navIndexAt(lx, ly)
         val moduleIndex = moduleIndexAt(section, lx, ly, moduleScroll)
         val row = settingRowAt(module, lx, ly)
@@ -212,12 +323,31 @@ class InternalOverlay(
             uiDirty = true
         }
 
-        // Mouse interaction.
+        // Right click on a module enables or disables it.
+        if (rightDown && !wasRightDown) {
+            if (capturingKeybind) {
+                capturingKeybind = false
+                uiDirty = true
+            }
+            if (moduleIndex != null) {
+                val target = section.modules[moduleIndex]
+                config.toggleEnabled(target)
+                markChanged(save = true)
+            }
+        }
+        wasRightDown = rightDown
+
+        // Left mouse interaction.
         if (mouseDown && !wasMouseDown) {
+            if (capturingKeybind) {
+                capturingKeybind = false
+                uiDirty = true
+            }
             when {
                 newHoverDetach -> {
                     wasMouseDown = true
-                    closeAndRestoreCursor(window)
+                    wasRightDown = rightDown
+                    closeAndRestoreCursor(window, forceVisible = true)
                     dispose()
                     onDetachRequested()
                     return
@@ -232,6 +362,7 @@ class InternalOverlay(
                             .coerceIn(TRACK_TOP, TRACK_TOP + TRACK_HEIGHT - scrollThumb.h)
                         val fraction = (thumbTop - TRACK_TOP) / (TRACK_HEIGHT - scrollThumb.h)
                         moduleScroll = fraction * maxScroll
+                        moduleScrollTarget = moduleScroll
                         scrollGrabOffset = scrollThumb.h / 2f
                     }
                     uiDirty = true
@@ -269,6 +400,7 @@ class InternalOverlay(
                 val thumbTop = (ly - scrollGrabOffset).coerceIn(top, limit.coerceAtLeast(top))
                 val fraction = if (limit > top) (thumbTop - top) / (limit - top) else 0f
                 moduleScroll = fraction * UiLayout.moduleMaxScroll(count)
+                moduleScrollTarget = moduleScroll
                 uiDirty = true
             } else if (draggingWindow) {
                 panelX = mx.toFloat() - grabDx
@@ -353,18 +485,23 @@ class InternalOverlay(
         }
     }
 
-    fun closeAndRestoreCursor(window: Long) {
+    fun closeAndRestoreCursor(window: Long, forceVisible: Boolean = false) {
         isOpen = false
         draggingWindow = false
         draggingModuleScroll = false
         activeSlider = null
         activeSliderModule = null
-        restoreCursorIfNeeded(window)
+        capturingKeybind = false
+        openProgress = 0f
+        InputHooks.uninstall()
+        restoreCursorIfNeeded(window, forceVisible)
+        uiDirty = true
     }
 
     fun dispose() {
         if (disposed) return
         disposed = true
+        InputHooks.uninstall()
         runCatching {
             if (program != 0) gl.glDeleteProgram(program)
             if (vao != 0) gl.glDeleteVertexArrays(vao)
@@ -377,7 +514,14 @@ class InternalOverlay(
         uiTex = 0
     }
 
-    private fun restoreCursorIfNeeded(window: Long) {
+    private fun restoreCursorIfNeeded(window: Long, forceVisible: Boolean = false) {
+        if (forceVisible) {
+            // Detaching must leave a visible, free cursor for the game window.
+            runCatching { gl.setCursorMode(window, GlBridge.GLFW_CURSOR_NORMAL) }
+            cursorWasOverridden = false
+            savedCursorMode = null
+            return
+        }
         if (cursorWasOverridden) {
             val restore = savedCursorMode
             if (restore != null) {
@@ -427,7 +571,10 @@ class InternalOverlay(
         val targetModule = item.moduleId?.let { ModuleCatalog.module(targetSection.id, it) }
             ?: targetSection.modules.first()
         if (config.section != targetSection.id || config.module != targetModule.id) {
-            if (config.section != targetSection.id) moduleScroll = 0f
+            if (config.section != targetSection.id) {
+                moduleScroll = 0f
+                moduleScrollTarget = 0f
+            }
             config.section = targetSection.id
             config.module = targetModule.id
             markChanged(save = true)
@@ -447,6 +594,12 @@ class InternalOverlay(
                     val next = (config.optionIndex(module, setting) + 1) % setting.options.size
                     config.setOptionIndex(module, setting, next)
                     markChanged(save = true)
+                }
+            }
+            is Setting.Keybind -> {
+                if (UiLayout.keybindRect(row).contains(lx, ly)) {
+                    capturingKeybind = true
+                    uiDirty = true
                 }
             }
             is Setting.Swatch -> {
@@ -541,7 +694,8 @@ class InternalOverlay(
             hoverNav != lastHoverNav || hoverModule != lastHoverModule ||
             hoverSetting != lastHoverSetting || hoverDetach != lastHoverDetach ||
             activeId != lastActiveSetting || abs(renderScale - lastRenderScale) > 0.001f ||
-            abs(moduleScroll - lastModuleScroll) > 0.01f || scrollbarActive != lastScrollbarActive
+            abs(moduleScroll - lastModuleScroll) > 0.01f || scrollbarActive != lastScrollbarActive ||
+            capturingKeybind != lastCapturingKeybind
         ) {
             uiDirty = true
         }
@@ -556,19 +710,26 @@ class InternalOverlay(
             lastRenderScale = renderScale
             lastModuleScroll = moduleScroll
             lastScrollbarActive = scrollbarActive
+            lastCapturingKeybind = capturingKeybind
 
             val image = UiRenderer(
                 session, config, skin,
-                UiVisualState(hoverNav, hoverModule, hoverDetach, hoverSetting, activeId, moduleScroll, scrollbarActive)
+                UiVisualState(
+                    hoverNav, hoverModule, hoverDetach, hoverSetting, activeId,
+                    moduleScroll, scrollbarActive, capturingKeybind
+                )
             ).render(renderScale.toDouble())
             uploadUi(image)
             uiDirty = false
             hasRendered = true
         }
 
+        val progress = if (animationsEnabled()) openProgress.coerceIn(0f, 1f) else 1f
+        val eased = 1f - (1f - progress) * (1f - progress) * (1f - progress)
+        val slide = (1f - eased) * 18f * s
         gl.glBindTexture(GlBridge.GL_TEXTURE_2D, uiTex)
-        gl.glUniform4f(uTint, 1f, 1f, 1f, 1f)
-        emitQuad(ox, oy, UiLayout.WIDTH * s, UiLayout.HEIGHT * s, 0f, 0f, 1f, 1f)
+        gl.glUniform4f(uTint, 1f, 1f, 1f, eased)
+        emitQuad(ox, oy + slide, UiLayout.WIDTH * s, UiLayout.HEIGHT * s, 0f, 0f, 1f, 1f)
     }
 
     private fun uploadUi(image: BufferedImage) {

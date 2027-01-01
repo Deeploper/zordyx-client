@@ -24,6 +24,9 @@ sealed class Setting(val id: String, val label: String) {
         Setting(id, label)
 
     class Swatch(id: String, label: String) : Setting(id, label)
+
+    /** A keybinding control: click it, then press any key to bind it. */
+    class Keybind(id: String, label: String) : Setting(id, label)
 }
 
 data class Module(val id: String, val name: String, val sectionId: String, val settings: List<Setting>)
@@ -52,6 +55,8 @@ object ModuleCatalog {
         Setting.Dropdown(id, label, options, defaultIndex)
 
     private fun swatch(id: String, label: String) = Setting.Swatch(id, label)
+
+    private fun keybind(id: String, label: String) = Setting.Keybind(id, label)
 
     private fun m(id: String, name: String, sectionId: String, vararg settings: Setting) =
         Module(id, name, sectionId, settings.toList())
@@ -658,11 +663,9 @@ object ModuleCatalog {
             "general", "General", SectionIcon.SETTINGS, listOf(
                 m(
                     "settings", "Settings", "general",
-                    dropdown("keybind", "Open Keybind", listOf("Right Alt", "Right Shift", "Insert", "F6")),
+                    keybind("keybind", "Open Keybind"),
                     toggle("glass", "Glass Background", true),
-                    slider("scale", "UI Scale", 0.5f, 1.5f, 0.05f, 1f, "x", 2),
-                    toggle("animations", "Animations", true),
-                    slider("corner", "Corner Radius", 4f, 24f, 1f, 12f)
+                    toggle("animations", "Animations", true)
                 ),
                 m(
                     "themes", "Themes", "general",

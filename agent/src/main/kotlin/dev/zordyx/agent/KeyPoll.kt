@@ -77,8 +77,43 @@ val KEY_CODES: LinkedHashMap<String, Int> = linkedMapOf(
     "F10" to 0x79,
     "F11" to 0x7A,
     "F12" to 0x7B,
-    "Escape" to 0x1B
+    "Escape" to 0x1B,
+    "Print Screen" to 0x2C,
+    "Scroll Lock" to 0x91,
+    "Pause" to 0x13,
+    "Num Lock" to 0x90,
+    "Up" to 0x26,
+    "Down" to 0x28,
+    "Left" to 0x25,
+    "Right" to 0x27,
+    "Minus" to 0xBD,
+    "Equals" to 0xBB,
+    "Left Bracket" to 0xDB,
+    "Right Bracket" to 0xDD,
+    "Backslash" to 0xDC,
+    "Semicolon" to 0xBA,
+    "Apostrophe" to 0xDE,
+    "Grave" to 0xC0,
+    "Comma" to 0xBC,
+    "Period" to 0xBE,
+    "Slash" to 0xBF
 )
+
+private val VK_NAMES: Map<Int, String> =
+    KEY_CODES.entries.associate { (name, code) -> code to name }
+
+/** Human-readable name for a Windows virtual-key code (any key can be bound). */
+fun keyNameForCode(vk: Int): String = VK_NAMES[vk] ?: "Key $vk"
+
+/** Resolves a stored keybind name back to its Windows virtual-key code. */
+fun keyCodeForName(name: String): Int? {
+    KEY_CODES[name]?.let { return it }
+    if (name.startsWith("Key ")) {
+        val code = name.removePrefix("Key ").toIntOrNull() ?: return null
+        if (code in 1..254) return code
+    }
+    return null
+}
 
 object Keyboard {
     private val user32: User32 = Native.load("user32", User32::class.java)
@@ -93,5 +128,5 @@ object Keyboard {
         return pid.value
     }
 
-    fun codeFor(name: String): Int = KEY_CODES[name] ?: KEY_CODES.getValue("Right Alt")
+    fun codeFor(name: String): Int = keyCodeForName(name) ?: KEY_CODES.getValue("Right Alt")
 }

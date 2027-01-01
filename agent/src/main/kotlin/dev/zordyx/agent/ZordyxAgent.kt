@@ -85,7 +85,7 @@ object ZordyxAgent {
                         }
                     } catch (error: Throwable) {
                         log("Overlay frame error: ${error.stackTraceToString()}")
-                        current.closeAndRestoreCursor(window)
+                        current.closeAndRestoreCursor(window, forceVisible = true)
                         current.dispose()
                         detach("render error", session)
                     }

@@ -17,15 +17,15 @@ The release asset is `Zordyx-Client.exe`, built automatically by GitHub Actions 
 3. Select the `Minecraft 1.21.11 ...` window in the list (other versions are rejected).
 4. Click **Inject**.
 5. Press **Right Alt** while Minecraft is focused to open or close the overlay.
-6. Click a section in the sidebar (Combat, Visuals, Utility, Network, Donut SMP, Other) or a General entry (Settings, Themes, Configs, Friends, HUD), then click a module in the middle list. Use the list scrollbar for long sections.
-7. Change settings in the right panel: click a toggle, click a dropdown to cycle its options, click a colour swatch to cycle colours, drag a slider.
-8. Drag any empty area of the overlay to move it. Click **Detach** at the bottom of the sidebar to unload the overlay without closing Minecraft.
+6. Click a section in the sidebar (Combat, Visuals, Utility, Network, Donut SMP, Other) or a General entry (Settings, Themes, Configs, Friends, HUD). **Left click** a module in the middle list to open its settings, and **right click** it to enable/disable it. Use the scrollbar or the mouse wheel to scroll long lists.
+7. Change settings in the right panel: click a toggle, click a dropdown to cycle its options, click a colour swatch to cycle colours, drag a slider. In **Settings**, click **Open Keybind** and press any key to rebind the menu key; **Animations** toggles the open/scroll animations.
+8. While the overlay is open, mouse and keyboard input is captured by the overlay so the game behind it does not move or react. Drag any empty area of the overlay to move it. Click **Detach** at the bottom of the sidebar to unload the overlay without closing Minecraft.
 
 ## What the overlay shows
 
-- **Sidebar**: the blue key logo fitted to its tile, the active account's skin head, username and `UID <username>`, the Main / General navigation and the Detach button.
+- **Sidebar**: the blue key logo fitted to its tile, the active Minecraft account's skin face, username and `UID <Online/Offline>` account type, the Main / General navigation and the Detach button.
 - **Main sections**: Combat, Visuals, Utility, Network, Donut SMP, Other. **General**: Settings, Themes, Configs, Friends, HUD.
-- **Module list**: all modules from `Modules.md` as UI-only entries (Aim Assist, Silent Aim, Kill Aura, Chams, Scaffold, Backtrack, Light Detector, FPS Optimizer, Donut SMP Region Map and more); the selected module is highlighted and long lists scroll with the sidebar-style scrollbar.
+- **Module list**: all modules from `Modules.md` as UI-only entries (Aim Assist, Silent Aim, Kill Aura, Chams, Scaffold, Backtrack, Light Detector, FPS Optimizer, Donut SMP Region Map and more); the selected module is highlighted, enabled modules show a green check, and long lists scroll with the scrollbar or mouse wheel.
 - **Settings panel**: the selected module's title, the keybind hint (`Right Alt`) and its controls (toggles, dropdowns, sliders, colour swatches).
 
 Rendering: the whole UI is painted with Java2D into one ARGB image, uploaded as a single RGBA texture and drawn as one quad on Minecraft's render thread. No Swing window, no glyph atlas.
@@ -61,7 +61,7 @@ The overlay writes back the selected section/module, every changed setting value
    - Reads the active account from `%APPDATA%\.minecraft\launcher_accounts.json` (`src/profile.rs`), resolves the skin through Mojang's session server and downloads it with `curl.exe`.
    - Writes `config.json` defaults, unpacks the embedded agent jar and embedded `jlink` attach runtime to `%LOCALAPPDATA%\ZordyxClient\`, then runs a small Java `AttachHelper` with the embedded Java 21 runtime.
    - Existing-injection detection: the agent writes `session\attached-<pid>.json` while loaded. The launcher checks this marker on every scan (and after Inject/Detach) to show **Injected** and the **Detach** button instead of Inject.
-   - Detach: the launcher writes `session\detach-<pid>.flag`; the overlay sees it within a few frames, disposes the GL overlay, restores the cursor mode and deletes the marker. The Detach button inside the overlay calls the same shutdown path directly. Either way Minecraft keeps running, and the launcher can inject again afterwards.
+   - Detach: the launcher writes `session\detach-<pid>.flag`; the overlay sees it within a few frames, disposes the GL overlay, releases input hooks, guarantees a visible cursor mode and deletes the marker. The Detach button inside the overlay calls the same shutdown path directly. Either way Minecraft keeps running, and the launcher can inject again afterwards.
 2. **Java/Attach helper (`agent/src/main/java/.../AttachHelper.java`, `Agent.java`)**
    - Uses the JVM Attach API (`jdk.attach`) to call `loadAgent` on the selected Minecraft PID.
    - `Agent` checks via `Instrumentation` that Fabric Loader classes are loaded in the target JVM before starting the UI.

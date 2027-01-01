@@ -1,6 +1,7 @@
 package dev.zordyx.agent
 
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -21,10 +22,28 @@ data class Config(
     var module: String = "aimassist",
     val values: LinkedHashMap<String, String> = LinkedHashMap(),
     var overlayX: Int? = null,
-    var overlayY: Int? = null
+    var overlayY: Int? = null,
+    /** Modules switched on with right click, keyed by "sectionId.moduleId". */
+    val enabled: LinkedHashSet<String> = LinkedHashSet()
 ) {
     private fun key(module: Module, setting: Setting): String =
         "${module.sectionId}.${module.id}.${setting.id}"
+
+    private fun moduleKey(module: Module): String =
+        "${module.sectionId}.${module.id}"
+
+    fun isEnabled(module: Module): Boolean = moduleKey(module) in enabled
+
+    fun setEnabled(module: Module, value: Boolean) {
+        val key = moduleKey(module)
+        if (value) enabled.add(key) else enabled.remove(key)
+    }
+
+    fun toggleEnabled(module: Module): Boolean {
+        val value = !isEnabled(module)
+        setEnabled(module, value)
+        return value
+    }
 
     fun bool(module: Module, setting: Setting.Toggle): Boolean =
         values[key(module, setting)]?.toBooleanStrictOrNull() ?: setting.defaultOn
@@ -102,6 +121,14 @@ object ConfigStore {
             }
             int("overlayX")?.let { config.overlayX = it }
             int("overlayY")?.let { config.overlayY = it }
+            val enabled = root.get("enabled")
+            if (enabled != null && enabled.isJsonArray) {
+                for (element in enabled.asJsonArray) {
+                    if (element.isJsonPrimitive && element.asJsonPrimitive.isString) {
+                        config.enabled.add(element.asString)
+                    }
+                }
+            }
             normalize(config)
             return config
         } catch (_: Throwable) {
@@ -140,6 +167,9 @@ object ConfigStore {
                 }
             }
             root.add("values", values)
+            val enabled = JsonArray()
+            for (name in config.enabled) enabled.add(name)
+            root.add("enabled", enabled)
 
             path.parent?.let { Files.createDirectories(it) }
             val pretty = GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n"

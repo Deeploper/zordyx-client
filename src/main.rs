@@ -14,10 +14,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, CentralPanel, Color32, Context, CornerRadius, CursorIcon,
-    FontData, FontDefinitions, FontFamily, FontId, Frame, Label, Layout, Margin, Painter, Pos2,
-    Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, TopBottomPanel, Ui,
-    UiBuilder, ViewportBuilder, ViewportCommand,
+    self, pos2, vec2, Align, Align2, CentralPanel, Color32, ColorImage, Context, CornerRadius,
+    CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Frame, Label, Layout, Margin,
+    Painter, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind,
+    TextureHandle, TextureOptions, TopBottomPanel, Ui, UiBuilder, ViewportBuilder, ViewportCommand,
 };
 use minecraft::{detect_minecraft_windows, MinecraftWindow};
 
@@ -28,6 +28,8 @@ const TITLEBAR_HEIGHT: f32 = 46.0;
 const FOOTER_HEIGHT: f32 = 32.0;
 const RIGHT_PANEL_WIDTH: f32 = 320.0;
 const SCAN_INTERVAL: Duration = Duration::from_secs(1);
+/// Pre-rendered 64x64 RGBA version of logo.png (used for the window icon and title bar).
+const LOGO_RGBA: &[u8] = include_bytes!("../logo_icon.rgba");
 
 mod colors {
     use eframe::egui::Color32;
@@ -100,6 +102,7 @@ struct ZordyxApp {
     /// True when the selected window's process has the overlay loaded.
     attached: bool,
     last_scan: Instant,
+    logo_texture: TextureHandle,
 }
 
 impl ZordyxApp {
@@ -107,12 +110,18 @@ impl ZordyxApp {
         configure_fonts(&cc.egui_ctx);
         configure_style(&cc.egui_ctx);
 
+        let logo_image = ColorImage::from_rgba_unmultiplied([64, 64], LOGO_RGBA);
+        let logo_texture = cc
+            .egui_ctx
+            .load_texture("zordyx_logo", logo_image, TextureOptions::LINEAR);
+
         let mut app = Self {
             windows: Vec::new(),
             selected_hwnd: None,
             inject_notice: None,
             attached: false,
             last_scan: Instant::now(),
+            logo_texture,
         };
         app.scan();
         app
@@ -232,7 +241,12 @@ impl ZordyxApp {
         left.spacing_mut().item_spacing.x = 9.0;
 
         let (logo_rect, _) = left.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-        paint_logo(&left.painter(), logo_rect);
+        left.painter().image(
+            self.logo_texture.id(),
+            logo_rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
 
         left.label(
             RichText::new("Zordyx")
@@ -390,19 +404,6 @@ fn window_control(ui: &mut Ui, rect: Rect, kind: WindowControl) -> Response {
     } else {
         response
     }
-}
-
-fn paint_logo(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect, CornerRadius::same(8), colors::ACCENT);
-
-    let c = rect.center();
-    let z = vec![
-        pos2(c.x - 5.2, c.y - 5.0),
-        pos2(c.x + 5.2, c.y - 5.0),
-        pos2(c.x - 5.2, c.y + 5.0),
-        pos2(c.x + 5.2, c.y + 5.0),
-    ];
-    painter.add(Shape::line(z, Stroke::new(2.2, Color32::WHITE)));
 }
 
 // ---------------------------------------------------------------------------
@@ -1484,61 +1485,11 @@ fn configure_style(ctx: &Context) {
     ctx.set_style(style);
 }
 
-/// Build the window/taskbar icon at runtime: a rounded violet tile with a white Z.
+/// Window/taskbar icon rendered from the Zordyx key logo.
 fn make_app_icon() -> egui::IconData {
-    const SIZE: usize = 64;
-    let mut rgba = vec![0u8; SIZE * SIZE * 4];
-    let s = SIZE as f32;
-
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-            if !inside_rounded_rect(px, py, 0.0, 0.0, s, s, 14.0) {
-                continue;
-            }
-
-            // Vertical violet gradient.
-            let t = py / s;
-            let mut pixel = [
-                lerp_u8(140.0, 94.0, t),
-                lerp_u8(110.0, 62.0, t),
-                lerp_u8(255.0, 232.0, t),
-                255,
-            ];
-
-            // Stylised Z.
-            let in_z = (py >= 18.0 && py <= 24.0 && px >= 17.0 && px <= 47.0)
-                || (py >= 40.0 && py <= 46.0 && px >= 17.0 && px <= 47.0)
-                || (py > 24.0 && py < 40.0 && {
-                    let progress = (py - 24.0) / 16.0;
-                    let center = 47.0 + (17.0 - 47.0) * progress;
-                    (px - center).abs() <= 3.6
-                });
-            if in_z {
-                pixel = [255, 255, 255, 255];
-            }
-
-            let index = (y * SIZE + x) * 4;
-            rgba[index..index + 4].copy_from_slice(&pixel);
-        }
-    }
-
     egui::IconData {
-        rgba,
-        width: SIZE as u32,
-        height: SIZE as u32,
+        rgba: LOGO_RGBA.to_vec(),
+        width: 64,
+        height: 64,
     }
-}
-
-fn inside_rounded_rect(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32) -> bool {
-    let cx = px.clamp(x0 + radius, x1 - radius);
-    let cy = py.clamp(y0 + radius, y1 - radius);
-    let dx = px - cx;
-    let dy = py - cy;
-    dx * dx + dy * dy <= radius * radius
-}
-
-fn lerp_u8(a: f32, b: f32, t: f32) -> u8 {
-    (a + (b - a) * t).round().clamp(0.0, 255.0) as u8
 }

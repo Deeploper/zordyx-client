@@ -170,6 +170,10 @@ pub fn inject_overlay(window: &MinecraftWindow) -> Result<String, String> {
         .as_ref()
         .map(|a| a.name.clone())
         .unwrap_or_else(|| "Player".to_owned());
+    let account_type = account
+        .as_ref()
+        .map(|a| a.account_type.clone())
+        .unwrap_or_else(|| "Offline".to_owned());
 
     let skin_path = session_dir.join("skin.png");
     let _ = fs::remove_file(&skin_path);
@@ -222,7 +226,7 @@ pub fn inject_overlay(window: &MinecraftWindow) -> Result<String, String> {
         json_escape(TARGET_MINECRAFT_VERSION),
         json_escape(TARGET_LOADER),
         json_escape(&username),
-        json_escape(&username),
+        json_escape(&account_type),
         json_escape(&skin_path.to_string_lossy()),
         json_escape(&config_path.to_string_lossy()),
         json_escape(&session_dir.join("agent.log").to_string_lossy()),

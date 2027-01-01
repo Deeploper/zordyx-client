@@ -24,7 +24,8 @@ data class UiVisualState(
     val hoverSetting: String? = null,
     val activeSetting: String? = null,
     val moduleScroll: Float = 0f,
-    val scrollbarActive: Boolean = false
+    val scrollbarActive: Boolean = false,
+    val capturingKeybind: Boolean = false
 )
 
 /**
@@ -266,7 +267,10 @@ class UiRenderer(
         section.modules.forEachIndexed { index, item ->
             val rect = UiLayout.moduleRect(index, state.moduleScroll)
             if (rect.bottom >= viewport.y && rect.y <= viewport.bottom) {
-                drawModuleCard(g, rect, item, item.id == module.id, state.hoverModule == item.id)
+                drawModuleCard(
+                    g, rect, item, item.id == module.id,
+                    state.hoverModule == item.id, config.isEnabled(item)
+                )
             }
         }
         g.clip = oldClip
@@ -282,7 +286,9 @@ class UiRenderer(
         }
     }
 
-    private fun drawModuleCard(g: Graphics2D, r: RectF, item: Module, selected: Boolean, hovered: Boolean) {
+    private fun drawModuleCard(
+        g: Graphics2D, r: RectF, item: Module, selected: Boolean, hovered: Boolean, enabled: Boolean
+    ) {
         val cy = r.y + r.h / 2.0
         if (selected) {
             val shape = RoundRectangle2D.Double(
@@ -293,6 +299,8 @@ class UiRenderer(
             g.color = Color(186, 226, 255, 175)
             g.stroke = BasicStroke(1.3f)
             g.draw(shape)
+        } else if (enabled) {
+            roundRect(g, r.x, r.y, r.w, r.h, 14.0, Color(52, 211, 153, 24), Color(110, 231, 183, 118), 1f)
         } else if (hovered) {
             roundRect(g, r.x, r.y, r.w, r.h, 14.0, Color(255, 255, 255, 26), Color(255, 255, 255, 48), 1f)
         } else {
@@ -301,11 +309,23 @@ class UiRenderer(
 
         roundRect(
             g, r.x + 12.0, cy - 14.0, 28.0, 28.0, 9.0,
-            if (selected) Color(96, 205, 246, 82) else Color(255, 255, 255, 20),
-            if (selected) Color(180, 230, 255, 170) else Color(255, 255, 255, 30),
+            when {
+                enabled -> Color(52, 211, 153, 78)
+                selected -> Color(96, 205, 246, 82)
+                else -> Color(255, 255, 255, 20)
+            },
+            when {
+                enabled -> Color(134, 239, 172, 190)
+                selected -> Color(180, 230, 255, 170)
+                else -> Color(255, 255, 255, 30)
+            },
             1f
         )
-        drawSparkle(g, r.x + 26.0, cy, 5.4, if (selected) Color(240, 250, 255) else MUTED)
+        if (enabled) {
+            drawCheck(g, r.x + 26.0, cy, 1.0, Color(226, 255, 240))
+        } else {
+            drawSparkle(g, r.x + 26.0, cy, 5.4, if (selected) Color(240, 250, 255) else MUTED)
+        }
         drawText(
             g, item.name, r.x + 50.0, cy + 4.6,
             if (selected) 13.5f else 12.5f,
@@ -351,6 +371,7 @@ class UiRenderer(
             when (setting) {
                 is Setting.Toggle -> drawToggleRow(g, row, setting, hovered)
                 is Setting.Dropdown -> drawDropdownRow(g, row, setting, hovered)
+                is Setting.Keybind -> drawKeybindRow(g, row, setting, hovered)
                 is Setting.Slider -> drawSliderRow(g, row, setting, hovered || active)
                 is Setting.Swatch -> drawSwatchRow(g, row, setting, hovered)
             }
@@ -380,6 +401,32 @@ class UiRenderer(
         val value = setting.options.getOrElse(config.optionIndex(module, setting)) { "" }
         drawText(g, value, box.x + 12.0, box.y + 18.6, 11f, Color(234, 241, 250), maxWidth = box.w - 38.0)
         drawChevron(g, box.right - 14.0, box.y + box.h / 2.0, MUTED)
+    }
+
+    private fun drawKeybindRow(g: Graphics2D, row: SettingRow, setting: Setting.Keybind, hovered: Boolean) {
+        val y = row.rect.y
+        val capturing = state.capturingKeybind
+        drawText(g, setting.label, UiLayout.DETAIL_LEFT.toDouble(), y + 21.0, 13f, TEXT, bold = true, maxWidth = 132.0)
+        val box = UiLayout.keybindRect(row)
+        roundRect(
+            g, box.x, box.y, box.w, box.h, 10.0,
+            if (capturing) Color(120, 180, 255, 54) else FIELD_FILL,
+            when {
+                capturing -> Color(160, 220, 255, 220)
+                hovered -> Color(170, 220, 255, 140)
+                else -> FIELD_BORDER
+            },
+            1f
+        )
+        val text = if (capturing) "Press a key..." else config.keybind
+        drawText(
+            g, text, box.x + 12.0, box.y + 18.6, 11f,
+            if (capturing) Color(214, 238, 255) else Color(234, 241, 250),
+            bold = capturing, maxWidth = box.w - 46.0
+        )
+        if (!capturing) {
+            drawDots(g, box.right - 18.0, box.y + box.h / 2.0, MUTED)
+        }
     }
 
     private fun drawSliderRow(g: Graphics2D, row: SettingRow, setting: Setting.Slider, glow: Boolean) {
@@ -474,9 +521,17 @@ class UiRenderer(
             val y1 = (cy - radius).toInt()
             val x2 = (cx + radius).toInt()
             val y2 = (cy + radius).toInt()
-            g.drawImage(skinImage, x1, y1, x2, y2, 8, 8, 16, 16, null)
-            if (skinImage.height >= 64) {
-                g.drawImage(skinImage, x1, y1, x2, y2, 40, 8, 48, 16, null)
+            val oldInterpolation = g.getRenderingHint(RenderingHints.KEY_INTERPOLATION)
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR)
+            try {
+                g.drawImage(skinImage, x1, y1, x2, y2, 8, 8, 16, 16, null)
+                if (skinImage.height >= 64) {
+                    g.drawImage(skinImage, x1, y1, x2, y2, 40, 8, 48, 16, null)
+                }
+            } finally {
+                if (oldInterpolation != null) {
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterpolation)
+                }
             }
         } else {
             val letter = session.username.firstOrNull()?.uppercaseChar()?.toString() ?: "P"
@@ -573,6 +628,16 @@ class UiRenderer(
         p.closePath()
         g.color = color
         g.fill(p)
+    }
+
+    private fun drawCheck(g: Graphics2D, cx: Double, cy: Double, scale: Double, color: Color) {
+        g.color = color
+        g.stroke = BasicStroke((1.9 * scale).toFloat(), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        val p = Path2D.Double()
+        p.moveTo(cx - 4.2 * scale, cy + 0.2 * scale)
+        p.lineTo(cx - 1.3 * scale, cy + 3.1 * scale)
+        p.lineTo(cx + 4.4 * scale, cy - 3.2 * scale)
+        g.draw(p)
     }
 
     private fun drawSparkle(g: Graphics2D, cx: Double, cy: Double, size: Double, color: Color) {

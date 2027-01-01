@@ -13,6 +13,8 @@ pub struct Account {
     pub name: String,
     /// Undashed profile UUID.
     pub id: String,
+    /// "Online" for authenticated accounts, "Offline" otherwise.
+    pub account_type: String,
 }
 
 /// Read the active account from the official Minecraft Launcher's
@@ -48,7 +50,30 @@ pub fn active_account() -> Option<Account> {
             .and_then(Json::as_str)
             .unwrap_or("")
             .replace('-', "");
-        let found = Account { name, id };
+        let raw_type = account
+            .get("type")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .trim();
+        let has_token = account
+            .get("accessToken")
+            .and_then(Json::as_str)
+            .map(|token| !token.trim().is_empty())
+            .unwrap_or(false);
+        let account_type = if raw_type.eq_ignore_ascii_case("offline")
+            || raw_type.eq_ignore_ascii_case("legacy")
+        {
+            "Offline"
+        } else if has_token || !raw_type.is_empty() {
+            "Online"
+        } else {
+            "Offline"
+        };
+        let found = Account {
+            name,
+            id,
+            account_type: account_type.to_owned(),
+        };
         if key.as_str() == active_id {
             return Some(found);
         }

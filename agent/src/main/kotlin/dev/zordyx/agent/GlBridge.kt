@@ -36,6 +36,12 @@ class GlBridge(loader: ClassLoader) {
     private val mGetMouseButton = glfw.getMethod("glfwGetMouseButton", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType)
     private val mGetInputMode = glfw.getMethod("glfwGetInputMode", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType)
     private val mSetInputMode = glfw.getMethod("glfwSetInputMode", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+    private val mGetWin32Window: Method? = runCatching {
+        Class.forName("org.lwjgl.glfw.GLFWNativeWin32", true, loader)
+            .getMethod("glfwGetWin32Window", Long::class.javaPrimitiveType)
+    }.getOrNull() ?: runCatching {
+        glfw.getMethod("glfwGetWin32Window", Long::class.javaPrimitiveType)
+    }.getOrNull()
 
     // GL11
     private val mGetInteger = gl11.getMethod("glGetInteger", Int::class.javaPrimitiveType)
@@ -187,6 +193,14 @@ class GlBridge(loader: ClassLoader) {
     fun setCursorMode(window: Long, mode: Int) {
         mSetInputMode.invoke(null, window, GLFW_CURSOR, mode)
     }
+
+    /** Native Win32 HWND behind a GLFW window, or 0 if unavailable. */
+    fun getWin32Window(window: Long): Long =
+        try {
+            (mGetWin32Window?.invoke(null, window) as? Number)?.toLong() ?: 0L
+        } catch (_: Throwable) {
+            0L
+        }
 
     fun glGetInteger(pname: Int): Int = mGetInteger.invoke(null, pname) as Int
     fun glGetIntegerv(pname: Int, out: IntArray) { mGetIntegerv.invoke(null, pname, out) }

@@ -96,6 +96,7 @@ object UiLayout {
     fun rowHeight(setting: Setting): Float = when (setting) {
         is Setting.Toggle -> 40f
         is Setting.Dropdown -> 46f
+        is Setting.Keybind -> 46f
         is Setting.Slider -> 56f
         is Setting.Swatch -> 44f
     }
@@ -115,6 +116,8 @@ object UiLayout {
     fun toggleRect(row: SettingRow) = RectF(DETAIL_RIGHT - 38f, row.rect.y + 12f, 38f, 20f)
 
     fun dropdownRect(row: SettingRow) = RectF(DETAIL_RIGHT - 196f, row.rect.y + 11f, 196f, 28f)
+
+    fun keybindRect(row: SettingRow) = dropdownRect(row)
 
     fun sliderTrack(row: SettingRow) = RectF(DETAIL_LEFT, row.rect.y + 38f, DETAIL_RIGHT - DETAIL_LEFT, 4f)
 
