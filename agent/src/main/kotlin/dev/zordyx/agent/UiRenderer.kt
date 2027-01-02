@@ -33,7 +33,9 @@ data class UiVisualState(
     val searchQuery: String = "",
     val searchFocused: Boolean = false,
     /** Transient message shown at the bottom of the overlay (e.g. "Config saved"). */
-    val notice: String? = null
+    val notice: String? = null,
+    /** Scroll offset of the settings list in the detail panel. */
+    val detailScroll: Float = 0f
 )
 
 /**
@@ -42,9 +44,8 @@ data class UiVisualState(
  * texture and draws it as one quad.
  *
  * Layout, from the supplied reference images:
- *  - left sidebar: player skin head tile (key logo fallback), player card
- *    (skin head, username, account type), Main / Other navigation and the
- *    Detach button
+ *  - left sidebar: fitted blue key logo tile, player card (skin head,
+ *    username, account type), Main / General navigation and the Detach button
  *  - middle column: selected section title, working search field and its
  *    searchable module list
  *  - right column: selected module title, keybind hint and its settings
@@ -270,27 +271,26 @@ class UiRenderer(
         )
         g.paint = GradientPaint(logoRect.x, logoRect.y, Color(255, 255, 255, 64), logoRect.x, logoRect.bottom, Color(255, 255, 255, 20))
         g.fill(logoShape)
-        if (!drawSkinHeadTile(g, logoRect)) {
-            val logo = logoImage
-            if (logo != null) {
-                // Fit the cropped key inside the tile at its natural aspect ratio, centred.
-                val pad = 12.0
-                val availW = logoRect.w - pad * 2.0
-                val availH = logoRect.h - pad * 2.0
-                val factor = min(availW / logo.width, availH / logo.height)
-                val drawW = logo.width * factor
-                val drawH = logo.height * factor
-                val drawX = logoRect.x + (logoRect.w - drawW) / 2.0
-                val drawY = logoRect.y + (logoRect.h - drawH) / 2.0
-                g.drawImage(
-                    logo,
-                    drawX.roundToInt(), drawY.roundToInt(),
-                    drawW.roundToInt(), drawH.roundToInt(),
-                    null
-                )
-            } else {
-                fallbackKey(g, logoRect.x + logoRect.w / 2.0, logoRect.y + logoRect.h / 2.0)
-            }
+        // Always show the blue key logo, trimmed and fitted in the tile.
+        val logo = logoImage
+        if (logo != null) {
+            // Fit the cropped key inside the tile at its natural aspect ratio, centred.
+            val pad = 10.0
+            val availW = logoRect.w - pad * 2.0
+            val availH = logoRect.h - pad * 2.0
+            val factor = min(availW / logo.width, availH / logo.height)
+            val drawW = logo.width * factor
+            val drawH = logo.height * factor
+            val drawX = logoRect.x + (logoRect.w - drawW) / 2.0
+            val drawY = logoRect.y + (logoRect.h - drawH) / 2.0
+            g.drawImage(
+                logo,
+                drawX.roundToInt(), drawY.roundToInt(),
+                drawW.roundToInt(), drawH.roundToInt(),
+                null
+            )
+        } else {
+            fallbackKey(g, logoRect.x + logoRect.w / 2.0, logoRect.y + logoRect.h / 2.0)
         }
         g.color = Color(255, 255, 255, 86)
         g.stroke = BasicStroke(1.2f)
@@ -517,32 +517,48 @@ class UiRenderer(
         g.stroke = BasicStroke(1f)
         g.drawLine(UiLayout.DETAIL_LEFT.toInt(), 88, UiLayout.DETAIL_RIGHT.toInt(), 88)
 
-        val rows = UiLayout.settingsRows(module)
+        val rows = UiLayout.settingsRows(module, state.detailScroll)
+        val viewport = UiLayout.detailViewport
+        val oldClip = g.clip
+        g.clip(Rectangle2D.Double(viewport.x.toDouble(), viewport.y.toDouble(), viewport.w.toDouble(), viewport.h.toDouble()))
         rows.forEachIndexed { index, row ->
             val setting = row.setting
             val hovered = state.hoverSetting == setting.id
             val active = state.activeSetting == setting.id
-            if (hovered || active) {
-                roundRect(g, row.rect.x, row.rect.y, row.rect.w, row.rect.h, 10.0, accent(18), null)
-            }
-            when (setting) {
-                is Setting.Toggle -> drawToggleRow(g, row, setting, hovered)
-                is Setting.Dropdown -> drawDropdownRow(g, row, setting, hovered)
-                is Setting.Keybind -> drawKeybindRow(g, row, setting, hovered)
-                is Setting.Slider -> drawSliderRow(g, row, setting, hovered || active)
-                is Setting.Swatch -> drawSwatchRow(g, row, setting, hovered)
-                is Setting.Action -> drawActionRow(g, row, setting, hovered)
-            }
-            if (index < rows.lastIndex) {
-                g.color = Color(255, 255, 255, 20)
-                g.stroke = BasicStroke(1f)
-                val y = (row.rect.bottom + 2.0).roundToInt()
-                g.drawLine(UiLayout.DETAIL_LEFT.toInt(), y, UiLayout.DETAIL_RIGHT.toInt(), y)
+            if (row.rect.bottom >= viewport.y && row.rect.y <= viewport.bottom) {
+                if (hovered || active) {
+                    roundRect(g, row.rect.x, row.rect.y, row.rect.w, row.rect.h, 10.0, accent(18), null)
+                }
+                when (setting) {
+                    is Setting.Toggle -> drawToggleRow(g, row, setting, hovered)
+                    is Setting.Dropdown -> drawDropdownRow(g, row, setting, hovered)
+                    is Setting.Keybind -> drawKeybindRow(g, row, setting, hovered)
+                    is Setting.Slider -> drawSliderRow(g, row, setting, hovered || active)
+                    is Setting.Swatch -> drawSwatchRow(g, row, setting, hovered)
+                    is Setting.Action -> drawActionRow(g, row, setting, hovered)
+                }
+                if (index < rows.lastIndex) {
+                    g.color = Color(255, 255, 255, 20)
+                    g.stroke = BasicStroke(1f)
+                    val y = (row.rect.bottom + 2.0).roundToInt()
+                    g.drawLine(UiLayout.DETAIL_LEFT.toInt(), y, UiLayout.DETAIL_RIGHT.toInt(), y)
+                }
             }
         }
 
         if (section.id == "general" && module.id == "friends") {
             drawFriendsList(g)
+        }
+        g.clip = oldClip
+
+        val thumb = UiLayout.detailScrollThumb(module, state.detailScroll)
+        if (thumb != null) {
+            val track = UiLayout.detailScrollTrack()
+            roundRect(g, track.x, track.y, track.w, track.h, 2.0, Color(255, 255, 255, 22), null)
+            roundRect(
+                g, thumb.x, thumb.y, thumb.w, thumb.h, 2.0,
+                if (state.scrollbarActive) accent(225) else Color(255, 255, 255, 96), null
+            )
         }
     }
 

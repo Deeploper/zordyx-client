@@ -53,6 +53,7 @@ class InternalOverlay(
     private var lastHoverDetach = false
     private var lastActiveSetting: String? = null
     private var lastModuleScroll = 0f
+    private var lastDetailScroll = 0f
     private var lastScrollbarActive = false
     private var lastCapturingKeybind = false
     private var lastHoverFriend = -1
@@ -87,6 +88,8 @@ class InternalOverlay(
     private var draggingWindow = false
     private var draggingModuleScroll = false
     private var scrollGrabOffset = 0f
+    private var draggingDetailScroll = false
+    private var detailScrollGrabOffset = 0f
     private var activeSlider: Setting.Slider? = null
     private var activeSliderModule: Module? = null
     private var grabDx = 0f
@@ -98,9 +101,11 @@ class InternalOverlay(
     private var hoverSetting: String? = null
     private var hoverDetach = false
     private var hoverScrollbar = false
+    private var hoverDetailScrollbar = false
     private var hoverFriend = -1
     private var moduleScroll = 0f
     private var moduleScrollTarget = 0f
+    private var detailScroll = 0f
     private var capturingKeybind = false
     /** Non-null while the Friends page is waiting for a name to be typed. */
     private var friendInput: String? = null
@@ -191,6 +196,8 @@ class InternalOverlay(
                 notice = null
                 draggingWindow = false
                 draggingModuleScroll = false
+                draggingDetailScroll = false
+                detailScroll = 0f
                 activeSlider = null
                 activeSliderModule = null
                 openProgress = if (animationsEnabled()) 0f else 1f
@@ -316,21 +323,30 @@ class InternalOverlay(
             moduleScroll = moduleScrollTarget
         }
 
-        // Mouse wheel scrolls the module list.
+        // Mouse wheel scrolls the module list or the settings list.
         val wheel = if (focused && hooked) InputHooks.drainWheel() else 0
+        val detailMaxScroll = UiLayout.detailMaxScroll(module)
+        detailScroll = detailScroll.coerceIn(0f, detailMaxScroll)
         if (wheel != 0 && UiLayout.middle.contains(lx, ly)) {
             val step = (wheel / 120f) * 72f
             moduleScrollTarget = (moduleScrollTarget - step).coerceIn(0f, maxScroll)
             if (!animating) moduleScroll = moduleScrollTarget
+        } else if (wheel != 0 && UiLayout.detail.contains(lx, ly)) {
+            val step = (wheel / 120f) * 72f
+            detailScroll = (detailScroll - step).coerceIn(0f, detailMaxScroll)
+            uiDirty = true
         }
 
         val navIndex = navIndexAt(lx, ly)
         val moduleIndex = moduleIndexAt(visibleModules, lx, ly, moduleScroll)
-        val row = settingRowAt(module, lx, ly)
+        val row = settingRowAt(module, lx, ly, detailScroll)
         val overDetail = UiLayout.detail.contains(lx, ly)
         val scrollThumb = UiLayout.moduleScrollThumb(visibleModules.size, moduleScroll)
         val scrollTrack = UiLayout.moduleScrollTrack()
         val overScrollbar = scrollThumb != null && scrollTrack.contains(lx, ly)
+        val detailThumb = UiLayout.detailScrollThumb(module, detailScroll)
+        val detailTrack = UiLayout.detailScrollTrack()
+        val overDetailScrollbar = detailThumb != null && detailTrack.contains(lx, ly)
 
         // Friend rows on General -> Friends (below the Add Friend button).
         var newHoverFriend = -1
@@ -358,13 +374,15 @@ class InternalOverlay(
         val newHoverDetach = UiLayout.detach.contains(lx, ly)
         if (newHoverNav != hoverNav || newHoverModule != hoverModule ||
             newHoverSetting != hoverSetting || newHoverDetach != hoverDetach ||
-            overScrollbar != hoverScrollbar || newHoverFriend != hoverFriend
+            overScrollbar != hoverScrollbar || overDetailScrollbar != hoverDetailScrollbar ||
+            newHoverFriend != hoverFriend
         ) {
             hoverNav = newHoverNav
             hoverModule = newHoverModule
             hoverSetting = newHoverSetting
             hoverDetach = newHoverDetach
             hoverScrollbar = overScrollbar
+            hoverDetailScrollbar = overDetailScrollbar
             hoverFriend = newHoverFriend
             uiDirty = true
         }
@@ -435,6 +453,20 @@ class InternalOverlay(
                     }
                     uiDirty = true
                 }
+                overDetailScrollbar && detailThumb != null -> {
+                    draggingDetailScroll = true
+                    if (detailThumb.contains(lx, ly)) {
+                        detailScrollGrabOffset = ly - detailThumb.y
+                    } else {
+                        val thumbTop = (ly - detailThumb.h / 2f)
+                            .coerceIn(detailTrack.y, detailTrack.bottom - detailThumb.h)
+                        val travel = detailTrack.h - detailThumb.h
+                        val fraction = if (travel > 0f) (thumbTop - detailTrack.y) / travel else 0f
+                        detailScroll = fraction * detailMaxScroll
+                        detailScrollGrabOffset = detailThumb.h / 2f
+                    }
+                    uiDirty = true
+                }
                 moduleIndex != null -> {
                     friendInput = null
                     hoverFriend = -1
@@ -448,6 +480,7 @@ class InternalOverlay(
                             moduleScroll = 0f
                             moduleScrollTarget = 0f
                         }
+                        detailScroll = 0f
                         config.module = target.id
                         uiDirty = true
                         markChanged(save = true)
@@ -466,8 +499,21 @@ class InternalOverlay(
         } else if (mouseDown && wasMouseDown) {
             val slider = activeSlider
             val sliderModule = activeSliderModule
-            if (slider != null && sliderModule != null) {
-                val sliderRow = UiLayout.settingsRows(sliderModule).firstOrNull { it.setting === slider }
+            if (draggingDetailScroll) {
+                val thumb = UiLayout.detailScrollThumb(module, detailScroll)
+                val thumbHeight = thumb?.h ?: 30f
+                val top = detailTrack.y
+                val limit = (detailTrack.bottom - thumbHeight).coerceAtLeast(top)
+                val thumbTop = (ly - detailScrollGrabOffset).coerceIn(top, limit)
+                val travel = limit - top
+                val fraction = if (travel > 0f) (thumbTop - top) / travel else 0f
+                detailScroll = fraction * UiLayout.detailMaxScroll(module)
+                uiDirty = true
+            } else if (slider != null && sliderModule != null) {
+                val sliderRow = UiLayout.settingsRows(
+                    sliderModule,
+                    if (sliderModule === module) detailScroll else 0f
+                ).firstOrNull { it.setting === slider }
                 if (sliderRow != null) {
                     config.setNumber(sliderModule, slider, UiLayout.sliderValueAt(sliderRow, slider, lx))
                     revision++
@@ -504,6 +550,10 @@ class InternalOverlay(
             }
             if (draggingModuleScroll) {
                 draggingModuleScroll = false
+                uiDirty = true
+            }
+            if (draggingDetailScroll) {
+                draggingDetailScroll = false
                 uiDirty = true
             }
         }
@@ -571,6 +621,8 @@ class InternalOverlay(
         isOpen = false
         draggingWindow = false
         draggingModuleScroll = false
+        draggingDetailScroll = false
+        detailScroll = 0f
         activeSlider = null
         activeSliderModule = null
         capturingKeybind = false
@@ -648,8 +700,10 @@ class InternalOverlay(
         return null
     }
 
-    private fun settingRowAt(module: Module, lx: Float, ly: Float): SettingRow? =
-        UiLayout.settingsRows(module).firstOrNull { it.rect.contains(lx, ly) }
+    private fun settingRowAt(module: Module, lx: Float, ly: Float, scroll: Float): SettingRow? {
+        if (!UiLayout.detailViewport.contains(lx, ly)) return null
+        return UiLayout.settingsRows(module, scroll).firstOrNull { it.rect.contains(lx, ly) }
+    }
 
     private fun selectNav(index: Int) {
         val item = ModuleCatalog.navItem(index) ?: return
@@ -661,6 +715,7 @@ class InternalOverlay(
                 moduleScroll = 0f
                 moduleScrollTarget = 0f
             }
+            detailScroll = 0f
             config.section = targetSection.id
             config.module = targetModule.id
             markChanged(save = true)
@@ -765,8 +820,11 @@ class InternalOverlay(
         activeSliderModule = null
         draggingWindow = false
         draggingModuleScroll = false
+        draggingDetailScroll = false
+        hoverDetailScrollbar = false
         moduleScroll = 0f
         moduleScrollTarget = 0f
+        detailScroll = 0f
     }
 
     /**
@@ -992,7 +1050,7 @@ class InternalOverlay(
         val renderScale = (s * dpi).coerceIn(0.4f, 2.2f)
         val module = selectedModule(selectedSection())
         val activeId = activeSlider?.takeIf { activeSliderModule == module }?.id
-        val scrollbarActive = draggingModuleScroll || hoverScrollbar
+        val scrollbarActive = draggingModuleScroll || hoverScrollbar || draggingDetailScroll || hoverDetailScrollbar
 
         if (!hasRendered || revision != lastRevision ||
             hoverNav != lastHoverNav || hoverModule != lastHoverModule ||
@@ -1001,7 +1059,8 @@ class InternalOverlay(
             searchQuery != lastSearchQuery || searchFocused != lastSearchFocused ||
             notice != lastNotice ||
             activeId != lastActiveSetting || abs(renderScale - lastRenderScale) > 0.001f ||
-            abs(moduleScroll - lastModuleScroll) > 0.01f || scrollbarActive != lastScrollbarActive ||
+            abs(moduleScroll - lastModuleScroll) > 0.01f ||
+            abs(detailScroll - lastDetailScroll) > 0.01f || scrollbarActive != lastScrollbarActive ||
             capturingKeybind != lastCapturingKeybind
         ) {
             uiDirty = true
@@ -1021,6 +1080,7 @@ class InternalOverlay(
             lastActiveSetting = activeId
             lastRenderScale = renderScale
             lastModuleScroll = moduleScroll
+            lastDetailScroll = detailScroll
             lastScrollbarActive = scrollbarActive
             lastCapturingKeybind = capturingKeybind
 
@@ -1039,7 +1099,8 @@ class InternalOverlay(
                     friendInput = friendInput,
                     searchQuery = searchQuery,
                     searchFocused = searchFocused,
-                    notice = notice
+                    notice = notice,
+                    detailScroll = detailScroll
                 )
             ).render(renderScale.toDouble())
             uploadUi(image)

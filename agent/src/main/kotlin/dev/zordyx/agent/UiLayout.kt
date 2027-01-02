@@ -61,6 +61,12 @@ object UiLayout {
     const val DETAIL_RIGHT = 928f
     private const val SETTINGS_TOP = 102f
     private const val ROW_GAP = 4f
+    private const val DETAIL_VIEW_BOTTOM = 584f
+    private const val DETAIL_SCROLLBAR_X = 940f
+    private const val DETAIL_SCROLLBAR_W = 4f
+
+    /** Visible area of the scrolling settings list in the detail panel. */
+    val detailViewport = RectF(DETAIL_LEFT - 10f, 94f, DETAIL_RIGHT - DETAIL_LEFT + 20f, DETAIL_VIEW_BOTTOM - 94f)
 
     fun mainNavRect(index: Int) =
         RectF(NAV_X, NAV_TOP + index * (NAV_H + NAV_GAP), NAV_W, NAV_H)
@@ -106,8 +112,8 @@ object UiLayout {
     }
 
     /** Rows are shifted up by 2 units so the hover highlight has breathing room. */
-    fun settingsRows(module: Module): List<SettingRow> {
-        var y = SETTINGS_TOP
+    fun settingsRows(module: Module, scroll: Float = 0f): List<SettingRow> {
+        var y = SETTINGS_TOP - scroll
         val rows = ArrayList<SettingRow>(module.settings.size)
         for (setting in module.settings) {
             val height = rowHeight(setting)
@@ -116,6 +122,30 @@ object UiLayout {
         }
         return rows
     }
+
+    /** Total height of the settings rows of [module]. */
+    fun settingsContentHeight(module: Module): Float {
+        var height = 0f
+        for (setting in module.settings) height += rowHeight(setting) + ROW_GAP
+        return (height - ROW_GAP).coerceAtLeast(0f)
+    }
+
+    fun detailMaxScroll(module: Module): Float =
+        (SETTINGS_TOP + settingsContentHeight(module) - DETAIL_VIEW_BOTTOM).coerceAtLeast(0f)
+
+    /** Scrollbar thumb for the settings list, or null when everything fits. */
+    fun detailScrollThumb(module: Module, scroll: Float): RectF? {
+        val maxScroll = detailMaxScroll(module)
+        if (maxScroll <= 0f) return null
+        val content = settingsContentHeight(module)
+        val thumbHeight = (detailViewport.h * detailViewport.h / content).coerceIn(30f, detailViewport.h)
+        val fraction = (scroll.coerceIn(0f, maxScroll) / maxScroll)
+        val thumbY = detailViewport.y + fraction * (detailViewport.h - thumbHeight)
+        return RectF(DETAIL_SCROLLBAR_X, thumbY, DETAIL_SCROLLBAR_W, thumbHeight)
+    }
+
+    fun detailScrollTrack(): RectF =
+        RectF(DETAIL_SCROLLBAR_X, detailViewport.y, DETAIL_SCROLLBAR_W, detailViewport.h)
 
     fun toggleRect(row: SettingRow) = RectF(DETAIL_RIGHT - 38f, row.rect.y + 12f, 38f, 20f)
 

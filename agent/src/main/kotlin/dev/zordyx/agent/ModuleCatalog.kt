@@ -74,20 +74,37 @@ object ModuleCatalog {
             "combat", "Combat", SectionIcon.COMBAT, listOf(
                 m(
                     "aimassist", "Aim Assist", "combat",
-                    dropdown("mode", "Mode", listOf("Focus", "Legit", "Silent")),
-                    slider("range", "Range", 1f, 6f, 0.1f, 3.0f, " units", 1),
-                    slider("fov", "FOV", 30f, 360f, 5f, 90f, "\u00b0"),
-                    toggle("players", "Target Players", true),
-                    toggle("mobs", "Target Mobs"),
-                    toggle("onlyWeapon", "Only With Weapon")
+                    dropdown("mode", "Mode", listOf("Simple", "Adaptive", "Blatant")),
+                    dropdown(
+                        "targetSettings", "Target Settings",
+                        listOf("Players, Mobs, Animals", "Players", "Players, Mobs", "Players, Animals", "Mobs, Animals")
+                    ),
+                    toggle("requireMouseDown", "Require Mouse Down"),
+                    toggle("strafeIncrease", "Strafe Increase"),
+                    toggle("checkBlockBreak", "Check Block Break"),
+                    dropdown(
+                        "breakWhitelist", "Break Blocks Whitelist",
+                        listOf("None", "Pickaxe", "Axe", "Shovel", "Sword", "Shears", "Any Tool")
+                    ),
+                    toggle("aimVertically", "Aim Vertically", true),
+                    slider("verticalSpeed", "Vertical Speed", 0.1f, 10f, 0.1f, 1.0f, "x", 1),
+                    slider("horizontalSpeed", "Horizontal Speed", 0.1f, 10f, 0.1f, 1.0f, "x", 1),
+                    slider("maxAngle", "Max Angle", 1f, 180f, 1f, 90f, " deg"),
+                    slider("distance", "Distance", 1f, 6f, 0.1f, 4.5f, " units", 1),
+                    dropdown(
+                        "limitToItems", "Limit to Items",
+                        listOf("Disabled", "Sword", "Axe", "Mace", "Pickaxe", "Any Weapon")
+                    ),
+                    dropdown("targetArea", "Target Area", listOf("Center", "Closest")),
+                    dropdown("targetMode", "Target Mode", listOf("Distance", "Yaw", "Armor", "Threat", "Health"))
                 ),
                 m(
                     "silentaim", "Silent Aim", "combat",
-                    dropdown("mode", "Mode", listOf("Silent", "Packet")),
-                    slider("range", "Range", 1f, 6f, 0.1f, 3.0f, " units", 1),
-                    slider("fov", "FOV", 30f, 180f, 5f, 90f, "\u00b0"),
-                    toggle("players", "Target Players", true),
-                    toggle("mobs", "Target Mobs")
+                    dropdown("movement", "Movement", listOf("Proper", "Slow", "None")),
+                    toggle("thirdPerson", "3rd Person Aim View", true),
+                    toggle("aimIndicator", "Aim Indicator"),
+                    toggle("reach", "Use Reach"),
+                    toggle("hitboxes", "Use Hitboxes")
                 ),
                 m(
                     "silentaura", "Silent Aura", "combat",
